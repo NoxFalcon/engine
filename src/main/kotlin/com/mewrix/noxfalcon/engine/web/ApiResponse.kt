@@ -1,5 +1,8 @@
 package com.mewrix.noxfalcon.engine.web
 
+import com.mewrix.noxfalcon.engine.i18n.I18n
+import org.springframework.stereotype.Component
+
 /**
  * 统一 HTTP 接口响应体结构。
  *
@@ -66,4 +69,43 @@ data class ApiResponse<T>(
             return ApiResponse(code = code, message = message, data = null)
         }
     }
+}
+
+/**
+ * 统一响应体工厂，自动结合当前请求语言解析标准化消息并支持占位符参数。
+ */
+@Component
+class ApiResponseFactory(
+    private val i18n: I18n,
+) {
+    /**
+     * 构建无载荷的成功响应，自动解析 `CommonErrorCode.OK` 对应文案。
+     *
+     * @return 统一成功响应
+     */
+    fun ok(): ApiResponse<Unit> = ApiResponse.ok(i18n.getMessage(CommonErrorCode.OK))
+
+    /**
+     * 构建携带数据载荷的成功响应，自动解析 `CommonErrorCode.OK` 对应文案。
+     *
+     * @param data 业务数据
+     * @param args 消息占位符参数
+     * @return 统一成功响应
+     */
+    fun <T> ok(
+        data: T,
+        vararg args: Any,
+    ): ApiResponse<T> = ApiResponse.ok(data, i18n.getMessage(CommonErrorCode.OK, *args))
+
+    /**
+     * 基于错误码构建失败响应，自动按请求语言解析提示消息并填充占位符参数。
+     *
+     * @param errorCode 模块错误码
+     * @param args 消息占位符参数
+     * @return 统一失败响应
+     */
+    fun error(
+        errorCode: ApiErrorCode,
+        vararg args: Any,
+    ): ApiResponse<Unit> = ApiResponse.error(errorCode, i18n.getMessage(errorCode, *args))
 }

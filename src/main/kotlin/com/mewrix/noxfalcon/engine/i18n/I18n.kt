@@ -47,11 +47,11 @@ class I18n(
     ): String = messageSource.getMessage(tag, args, tag, LocaleContextHolder.getLocale()) ?: tag
 
     /**
-     * 根据错误码接口定义的标签解析本地化错误描述。
+     * 根据状态码契约定义的标签解析本地化消息。
      *
-     * @param errorCode 错误码实例
+     * @param errorCode 状态码实例
      * @param args 占位符参数
-     * @return 本地化后的错误描述
+     * @return 本地化后的消息文本
      */
     fun getMessage(
         errorCode: ApiErrorCode,
