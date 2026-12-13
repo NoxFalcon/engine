@@ -78,6 +78,8 @@ class AuthInterceptorTest {
             )
         assertEquals(200, openApiRes.statusCode())
         assertTrue(openApiRes.body().contains("\"openapi\""))
+        assertTrue(openApiRes.body().contains("NoxFalcon Engine API"))
+        assertTrue(openApiRes.body().contains("bearerAuth"))
     }
 
     companion object {

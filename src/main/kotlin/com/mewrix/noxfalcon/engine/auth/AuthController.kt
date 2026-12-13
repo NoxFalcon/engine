@@ -5,6 +5,12 @@ import com.mewrix.noxfalcon.engine.session.SessionManager
 import com.mewrix.noxfalcon.engine.web.ApiErrorCode
 import com.mewrix.noxfalcon.engine.web.ApiResponse
 import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
+import com.mewrix.noxfalcon.engine.web.OpenApiConfiguration
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.security.crypto.password.PasswordEncoder
@@ -41,8 +47,11 @@ enum class AuthErrorCode(
  * @property username 用户名
  * @property password 明文密码
  */
+@Schema(description = "登录请求体")
 data class LoginRequest(
+    @field:Schema(description = "登录用户名", example = "admin", requiredMode = Schema.RequiredMode.REQUIRED)
     val username: String = "",
+    @field:Schema(description = "登录密码", requiredMode = Schema.RequiredMode.REQUIRED)
     val password: String = "",
 )
 
@@ -52,8 +61,11 @@ data class LoginRequest(
  * @property token Bearer 会话令牌
  * @property expiresAt 过期时间（Unix 秒）
  */
+@Schema(description = "登录成功响应数据")
 data class LoginResponse(
+    @field:Schema(description = "Bearer 会话令牌")
     val token: String,
+    @field:Schema(description = "令牌过期时间（Unix 秒级时间戳）", example = "1797757600")
     val expiresAt: Long,
 )
 
@@ -63,8 +75,11 @@ data class LoginResponse(
  * @property oldPassword 原密码
  * @property newPassword 新密码
  */
+@Schema(description = "修改密码请求体")
 data class ChangePasswordRequest(
+    @field:Schema(description = "当前密码", requiredMode = Schema.RequiredMode.REQUIRED)
     val oldPassword: String = "",
+    @field:Schema(description = "新密码（至少 8 位）", minLength = 8, requiredMode = Schema.RequiredMode.REQUIRED)
     val newPassword: String = "",
 )
 
@@ -74,14 +89,18 @@ data class ChangePasswordRequest(
  * @property password 当前密码
  * @property newUsername 新用户名
  */
+@Schema(description = "修改用户名请求体")
 data class ChangeUsernameRequest(
+    @field:Schema(description = "当前密码", requiredMode = Schema.RequiredMode.REQUIRED)
     val password: String = "",
+    @field:Schema(description = "新用户名", example = "nox", requiredMode = Schema.RequiredMode.REQUIRED)
     val newUsername: String = "",
 )
 
 /**
- * 认证接口控制器，提供登录与退出登录能力。
+ * 认证接口控制器，提供登录、登出与凭据修改能力。
  */
+@Tag(name = "Auth", description = "单用户认证、会话与凭据管理接口")
 @RestController
 @RequestMapping("/api/v1/auth")
 class AuthController(
@@ -96,6 +115,7 @@ class AuthController(
      * @param request 登录请求体
      * @return 成功返回令牌与过期时间，失败返回本地化错误响应
      */
+    @Operation(summary = "用户登录", description = "校验用户名与密码，通过后签发 Bearer 会话令牌（默认有效期 7 天）。")
     @PostMapping("/login")
     fun login(
         @RequestBody request: LoginRequest,
@@ -120,8 +140,11 @@ class AuthController(
      * @param authorization `Authorization` 请求头
      * @return 统一成功响应
      */
+    @Operation(summary = "退出登录", description = "吊销当前请求携带的 Bearer 会话令牌。")
+    @SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)
     @PostMapping("/logout")
     fun logout(
+        @Parameter(hidden = true)
         @RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?,
     ): ApiResponse<Unit> {
         AuthInterceptor.extractBearerToken(authorization)?.let(sessionManager::revoke)
@@ -134,6 +157,8 @@ class AuthController(
      * @param request 修改用户名请求体
      * @return 统一成功或失败响应
      */
+    @Operation(summary = "修改用户名", description = "校验当前密码后更新唯一账户用户名，并使所有既有会话失效。")
+    @SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)
     @PostMapping("/username")
     fun changeUsername(
         @RequestBody request: ChangeUsernameRequest,
@@ -160,6 +185,8 @@ class AuthController(
      * @param request 修改密码请求体
      * @return 统一成功或失败响应
      */
+    @Operation(summary = "修改密码", description = "校验当前密码后更新唯一账户密码（至少 8 位），并使所有既有会话失效。")
+    @SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)
     @PostMapping("/password")
     fun changePassword(
         @RequestBody request: ChangePasswordRequest,
