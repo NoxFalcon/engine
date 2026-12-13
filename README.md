@@ -17,7 +17,7 @@
 - `account/`：单用户 `admin`（`id = 1`）初始化与 `AccountMapper`
 - `session/`：不透明随机 Bearer 令牌会话管理（`SessionManager` / `SessionMapper`）
 - `auth/`：`AuthFilter` 与登录、登出、凭据修改接口
-- `device/`：一次性注册码（`EnrollmentTokenManager`）、设备注册表（`DeviceRegistry`）、`DeviceMapper`、`DeviceEnrollmentTokenMapper`、`TalonRequestFilter` 与 `TalonRequestVerifier`
+- `device/`：一次性注册码（`EnrollmentTokenManager`）、设备注册表（`DeviceRegistry`）、`DeviceController`、`TalonController`、`DeviceMapper`、`DeviceEnrollmentTokenMapper`、`TalonRequestFilter` 与 `TalonRequestVerifier`
 - `i18n/`：基于 `Accept-Language` 请求头的国际化消息解析（`en` / `zh_CN`）
 - `web/`：`ApiResponse`、`ApiErrorCode`、`ApiResponseFactory`、`ApiResponseStatusAdvice`、`GlobalExceptionHandler` 与 `WebCorsConfiguration`
 

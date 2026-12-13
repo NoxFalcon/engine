@@ -7,21 +7,22 @@ sequenceDiagram
     participant Console as Console (管理员)
     participant Talon as Talon (设备代理)
     participant Filter as TalonRequestFilter
-    participant Ctrl as DeviceController
+    participant DevCtrl as DeviceController
+    participant TalonCtrl as TalonController
     participant Tokens as EnrollmentTokenManager
     participant Reg as DeviceRegistry
 
-    Console->>Ctrl: POST /api/v1/devices/tokens (Bearer)
-    Ctrl->>Tokens: 签发短期一次性注册码 (SHA-256 写入 data.db)
-    Ctrl-->>Console: 201 Created { token, expiresAt }
+    Console->>DevCtrl: POST /api/v1/devices/tokens (Bearer)
+    DevCtrl->>Tokens: 签发短期一次性注册码 (SHA-256 写入 data.db)
+    DevCtrl-->>Console: 201 Created { token, expiresAt }
 
-    Talon->>Filter: POST /api/v1/devices/register + X-Talon-Timestamp
+    Talon->>Filter: POST /api/v1/talon/register + X-Talon-Timestamp
     Filter->>Filter: 校验时间戳偏移 (<= 300s)
-    Filter->>Ctrl: 放行注册请求
-    Ctrl->>Reg: 校验 Ed25519 公钥与 X25519 加密公钥 (无填充 Base64URL)
-    Ctrl->>Tokens: 原子消费一次性注册码 (DELETE)
-    Ctrl->>Reg: 以 Ed25519 公钥为主键写入 data.db
-    Ctrl-->>Talon: 201 Created { publicKey, encPublicKey, name, registeredAt }
+    Filter->>TalonCtrl: 放行注册请求
+    TalonCtrl->>Reg: 校验 Ed25519 公钥与 X25519 加密公钥 (无填充 Base64URL)
+    TalonCtrl->>Tokens: 原子消费一次性注册码 (DELETE)
+    TalonCtrl->>Reg: 以 Ed25519 公钥为主键写入 data.db
+    TalonCtrl-->>Talon: 201 Created { publicKey, encPublicKey, name, registeredAt }
 ```
 
 ## 2. 核心机制
@@ -32,9 +33,9 @@ sequenceDiagram
   - 同步注册 **X25519 公钥（`encPublicKey`）**，用于后续 `engine -> talon` 敏感载荷单向加密；
   - 两种公钥均兼容 32 字节原始公钥与 X.509 SPKI 格式，统一采用 **无填充 Base64URL** 编解码并规范化为 X.509 SPKI 落库 `data.db`。
 - **过滤器统一校验（`TalonRequestFilter` + `TalonRequestVerifier`）**：
-  - 拦截 `/api/v1/devices/` 下端点（跳过 `OPTIONS` 预检与管理员签发接口 `/api/v1/devices/tokens`）；
+  - 仅拦截 `/api/v1/talon/` 下端点（跳过 `OPTIONS` 预检），与管理员 `/api/v1/devices` 路由彻底隔离；
   - 所有 `talon` 请求均校验 `X-Talon-Timestamp`（Unix 秒，允许偏移 `±300` 秒）；
-  - 注册后接口额外对请求体执行 **1 MiB 有界缓存**（`CachedBodyHttpServletRequest`，超限返回 `413`），并校验 `X-Talon-Public-Key` 与 `X-Talon-Signature`（无填充 Base64URL，待签名格式为 `<METHOD>\n<PATH>\n<TIMESTAMP>\n<BODY_SHA256_HEX>`）。
+  - 注册后接口（非 `/api/v1/talon/register`）额外对请求体执行 **1 MiB 有界缓存**（`CachedBodyHttpServletRequest`，超限返回 `413`），并校验 `X-Talon-Public-Key` 与 `X-Talon-Signature`（无填充 Base64URL，待签名格式为 `<METHOD>\n<PATH>\n<TIMESTAMP>\n<BODY_SHA256_HEX>`）。
 
 ## 3. 接口清单
 
@@ -42,4 +43,4 @@ sequenceDiagram
 | --- | --- | --- |
 | `GET /api/v1/devices` | 管理员 Bearer | 按注册时间倒序返回已注册设备列表（仅返回 `id` 与 `name`） |
 | `POST /api/v1/devices/tokens` | 管理员 Bearer | 签发短期有效的一次性设备注册码（`201 Created`） |
-| `POST /api/v1/devices/register` | `X-Talon-Timestamp` + 注册码 | `talon` 提交注册码、名称与 Ed25519/X25519 公钥完成注册（`201 Created`） |
+| `POST /api/v1/talon/register` | `X-Talon-Timestamp` + 注册码 | `talon` 提交注册码、名称与 Ed25519/X25519 公钥完成注册（`201 Created`） |
