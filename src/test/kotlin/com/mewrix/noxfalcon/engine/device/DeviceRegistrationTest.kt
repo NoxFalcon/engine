@@ -203,6 +203,71 @@ class DeviceRegistrationTest {
         assertTrue(listJson["data"][0]["publicKey"] == null)
         assertTrue(listJson["data"][0]["registeredAt"] == null)
         assertTrue(listJson["data"][0]["encPublicKey"] == null)
+
+        // 查询单个设备详情：命中返回 200，不存在返回 404
+        val detailUri = URI.create("http://localhost:$port/api/v1/devices/$spkiPublicKey")
+        val detailRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(detailUri)
+                    .header("Authorization", "Bearer $adminToken")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, detailRes.statusCode())
+        val detailJson = objectMapper.readTree(detailRes.body())
+        assertEquals(spkiPublicKey, detailJson["data"]["id"].asString())
+        assertEquals("workstation-1", detailJson["data"]["name"].asString())
+        assertTrue(detailJson["data"]["registeredAt"].asLong() > 0)
+        assertTrue(detailJson["data"]["updatedAt"] == null)
+
+        val missingDetailRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(URI.create("http://localhost:$port/api/v1/devices/$otherPublicKey"))
+                    .header("Authorization", "Bearer $adminToken")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(404, missingDetailRes.statusCode())
+        assertTrue(missingDetailRes.body().contains("DEVICE_NOT_FOUND"))
+
+        // 删除设备后，再次查询或删除均返回 404，列表清空
+        val deleteRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(detailUri)
+                    .header("Authorization", "Bearer $adminToken")
+                    .DELETE()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, deleteRes.statusCode())
+
+        val afterDeleteDetail =
+            client.send(
+                HttpRequest
+                    .newBuilder(detailUri)
+                    .header("Authorization", "Bearer $adminToken")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(404, afterDeleteDetail.statusCode())
+
+        val afterDeleteList =
+            client.send(
+                HttpRequest
+                    .newBuilder(devicesUri)
+                    .header("Authorization", "Bearer $adminToken")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, afterDeleteList.statusCode())
+        assertEquals(0, objectMapper.readTree(afterDeleteList.body())["data"].size())
     }
 
     private fun issueEnrollmentToken(adminToken: String): String {

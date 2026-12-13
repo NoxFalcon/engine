@@ -1,5 +1,6 @@
 package com.mewrix.noxfalcon.engine.device
 
+import org.apache.ibatis.annotations.Delete
 import org.apache.ibatis.annotations.Insert
 import org.apache.ibatis.annotations.Param
 import org.apache.ibatis.annotations.Select
@@ -16,7 +17,7 @@ interface DeviceMapper {
      */
     @Select(
         """
-        SELECT public_key, enc_public_key, name, registered_at
+        SELECT public_key, enc_public_key, name, registered_at, updated_at
         FROM devices
         WHERE public_key = #{publicKey}
         """,
@@ -32,12 +33,23 @@ interface DeviceMapper {
      */
     @Select(
         """
-        SELECT public_key, enc_public_key, name, registered_at
+        SELECT public_key, enc_public_key, name, registered_at, updated_at
         FROM devices
         ORDER BY registered_at DESC
         """,
     )
     fun listAll(): List<RegisteredDevice>
+
+    /**
+     * 按规范化后的 Ed25519 公钥删除已注册设备。
+     *
+     * @param publicKey 规范化后的无填充 Base64URL Ed25519 公钥
+     * @return 受影响行数（`1` 表示删除成功，`0` 表示设备不存在）
+     */
+    @Delete("DELETE FROM devices WHERE public_key = #{publicKey}")
+    fun deleteByPublicKey(
+        @Param("publicKey") publicKey: String,
+    ): Int
 
     /**
      * 原子插入新设备记录；若主键 `public_key` 已存在则忽略并返回 `0`。

@@ -15,12 +15,14 @@ import java.util.Base64
  * @property encPublicKey 规范化后的 Base64URL（无填充）编码 X25519 公钥（X.509 SPKI，用于服务端向设备单向加密）
  * @property name 设备名称
  * @property registeredAt 注册时间（Unix 秒）
+ * @property updatedAt 最近更新时间（Unix 秒）
  */
 data class RegisteredDevice(
     val publicKey: String,
     val encPublicKey: String,
     val name: String,
     val registeredAt: Long,
+    val updatedAt: Long,
 )
 
 /**
@@ -60,6 +62,7 @@ class DeviceRegistry(
             encPublicKey = normalizedEncPublicKey,
             name = name,
             registeredAt = now,
+            updatedAt = now,
         )
     }
 
@@ -78,6 +81,15 @@ class DeviceRegistry(
      * @return 已注册设备列表
      */
     fun listAll(): List<RegisteredDevice> = deviceMapper.listAll()
+
+    /**
+     * 按规范化后的 Ed25519 公钥删除已注册设备。
+     *
+     * @param normalizedPublicKey 规范化后的 Ed25519 公钥
+     * @return 删除成功返回 `true`，设备不存在返回 `false`
+     */
+    fun deleteByPublicKey(normalizedPublicKey: String): Boolean =
+        deviceMapper.deleteByPublicKey(normalizedPublicKey) > 0
 
     /**
      * 校验并规范化 Base64URL（无填充）编码的 Ed25519 公钥（支持 32 字节原始公钥或 X.509 SPKI 格式）。

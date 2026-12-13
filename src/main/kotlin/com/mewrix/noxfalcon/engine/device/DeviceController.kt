@@ -5,11 +5,14 @@ import com.mewrix.noxfalcon.engine.web.ApiResponse
 import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
 import com.mewrix.noxfalcon.engine.web.OpenApiConfiguration
 import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
@@ -30,6 +33,7 @@ enum class DeviceErrorCode(
     PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "device.payload_too_large"),
     INVALID_ENROLLMENT_TOKEN(HttpStatus.UNAUTHORIZED, "device.invalid_enrollment_token"),
     DEVICE_ALREADY_EXISTS(HttpStatus.CONFLICT, "device.already_exists"),
+    DEVICE_NOT_FOUND(HttpStatus.NOT_FOUND, "device.not_found"),
     ;
 
     override val code: String
@@ -65,6 +69,23 @@ data class DeviceSummaryResponse(
 )
 
 /**
+ * 管理员设备详情响应载荷。
+ *
+ * @property id 设备唯一标识（规范化后的 Base64URL 无填充 Ed25519 公钥）
+ * @property name 设备显示名称
+ * @property registeredAt 注册时间（Unix 秒）
+ */
+@Schema(description = "已注册设备详情")
+data class DeviceDetailResponse(
+    @field:Schema(description = "设备唯一标识（规范化后的 Base64URL 无填充 Ed25519 公钥）")
+    val id: String,
+    @field:Schema(description = "设备显示名称")
+    val name: String,
+    @field:Schema(description = "注册时间（Unix 秒级时间戳）", example = "1797166558")
+    val registeredAt: Long,
+)
+
+/**
  * 设备接入与管理 REST 接口控制器。
  */
 @Tag(name = "Device", description = "设备注册与管理接口")
@@ -95,6 +116,63 @@ class DeviceController(
                 )
             },
         )
+
+    /**
+     * 按设备唯一标识（Ed25519 公钥）查询设备详情。
+     *
+     * @param id 设备唯一标识
+     * @return 设备详情响应，不存在时返回 404
+     */
+    @Operation(
+        summary = "查询设备详情",
+        description = "需要管理员 Bearer 令牌鉴权；按设备唯一标识查询已注册设备详情。",
+        security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
+    )
+    @GetMapping("/{id}")
+    fun getDevice(
+        @Parameter(description = "设备唯一标识（Base64URL 无填充 Ed25519 公钥）")
+        @PathVariable id: String,
+    ): ApiResponse<DeviceDetailResponse> {
+        val normalizedKey =
+            deviceRegistry.normalizeEd25519PublicKey(id)
+                ?: return responseFactory.error(DeviceErrorCode.DEVICE_NOT_FOUND)
+        val device =
+            deviceRegistry.findByPublicKey(normalizedKey)
+                ?: return responseFactory.error(DeviceErrorCode.DEVICE_NOT_FOUND)
+
+        return responseFactory.ok(
+            DeviceDetailResponse(
+                id = device.publicKey,
+                name = device.name,
+                registeredAt = device.registeredAt,
+            ),
+        )
+    }
+
+    /**
+     * 按设备唯一标识（Ed25519 公钥）移除已注册设备。
+     *
+     * @param id 设备唯一标识
+     * @return 删除成功返回 `OK`，不存在时返回 404
+     */
+    @Operation(
+        summary = "移除设备",
+        description = "需要管理员 Bearer 令牌鉴权；按设备唯一标识移除已注册设备。",
+        security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
+    )
+    @DeleteMapping("/{id}")
+    fun deleteDevice(
+        @Parameter(description = "设备唯一标识（Base64URL 无填充 Ed25519 公钥）")
+        @PathVariable id: String,
+    ): ApiResponse<Unit> {
+        val normalizedKey =
+            deviceRegistry.normalizeEd25519PublicKey(id)
+                ?: return responseFactory.error(DeviceErrorCode.DEVICE_NOT_FOUND)
+        if (!deviceRegistry.deleteByPublicKey(normalizedKey)) {
+            return responseFactory.error(DeviceErrorCode.DEVICE_NOT_FOUND)
+        }
+        return responseFactory.ok()
+    }
 
     /**
      * 为管理员签发一个一次性设备注册码，供 `talon` 在有效期内注册接入。
