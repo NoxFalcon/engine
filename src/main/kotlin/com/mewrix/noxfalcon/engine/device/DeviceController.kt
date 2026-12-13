@@ -6,13 +6,13 @@ import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
 import com.mewrix.noxfalcon.engine.web.OpenApiConfiguration
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.enums.ParameterIn
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
-import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
@@ -99,7 +99,6 @@ data class RegisterDeviceResponse(
 class DeviceController(
     private val enrollmentTokenManager: EnrollmentTokenManager,
     private val deviceRegistry: DeviceRegistry,
-    private val talonRequestVerifier: TalonRequestVerifier,
     private val responseFactory: ApiResponseFactory,
 ) {
     /**
@@ -126,24 +125,26 @@ class DeviceController(
     /**
      * `talon` 凭一次性注册码、Ed25519 公钥（同时作为设备唯一标识）与 X25519 加密公钥完成注册。
      *
-     * @param timestamp `X-Talon-Timestamp` 请求头中的 Unix 秒级时间戳
      * @param request 设备注册请求体
      * @return 注册成功返回设备信息（HTTP 201），失败返回对应错误响应
      */
     @Operation(
         summary = "设备注册接入",
         description = "公开端点；talon 需在请求头携带 X-Talon-Timestamp（Unix 秒），并提交一次性注册码、Ed25519 公钥与 X25519 加密公钥完成注册。",
+        parameters = [
+            Parameter(
+                name = TalonRequestVerifier.TIMESTAMP_HEADER,
+                `in` = ParameterIn.HEADER,
+                description = "talon 请求时间戳（Unix 秒级时间戳）",
+                required = true,
+                example = "1797166558",
+            ),
+        ],
     )
     @PostMapping("/register")
     fun registerDevice(
-        @Parameter(description = "talon 请求时间戳（Unix 秒级时间戳）", required = true, example = "1797166558")
-        @RequestHeader(TalonRequestVerifier.TIMESTAMP_HEADER, required = false) timestamp: String?,
         @RequestBody request: RegisterDeviceRequest,
     ): ApiResponse<RegisterDeviceResponse> {
-        if (!talonRequestVerifier.verifyTimestamp(timestamp)) {
-            return responseFactory.error(DeviceErrorCode.INVALID_TIMESTAMP)
-        }
-
         val deviceName = request.name.trim()
         val normalizedKey = deviceRegistry.normalizeEd25519PublicKey(request.publicKey)
         val normalizedEncKey = deviceRegistry.normalizeX25519PublicKey(request.encPublicKey)

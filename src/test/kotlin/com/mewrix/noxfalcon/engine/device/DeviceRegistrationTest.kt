@@ -81,6 +81,20 @@ class DeviceRegistrationTest {
         assertEquals(401, expiredTsRes.statusCode())
         assertTrue(expiredTsRes.body().contains("INVALID_TIMESTAMP"))
 
+        val futureTsRes =
+            postJson(
+                registerUri,
+                mapOf(
+                    "enrollmentToken" to enrollmentToken,
+                    "name" to "workstation-1",
+                    "publicKey" to spkiPublicKey,
+                    "encPublicKey" to spkiEncPublicKey,
+                ),
+                talonTimestamp = (Instant.now().epochSecond + 600).toString(),
+            )
+        assertEquals(401, futureTsRes.statusCode())
+        assertTrue(futureTsRes.body().contains("INVALID_TIMESTAMP"))
+
         // 非法公钥或加密公钥返回 400 且不消耗一次性注册码
         val badKeyRes =
             postJson(
