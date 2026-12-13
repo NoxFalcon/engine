@@ -1,0 +1,47 @@
+# NoxFalcon Engine
+
+**NoxFalcon** 旨在构建一个轻量化、易上手的个人多设备管理与任务下发控制平台。`engine` 作为服务端控制平面与编排引擎，负责多设备接入、任务编排与调度控制。
+
+## 技术栈
+
+- **语言与运行时**：Kotlin `2.4.21` / Java `25`
+- **框架**：Spring Boot `4.2.0`（WebMVC、JDBC）
+- **数据与迁移**：SQLite（`sqlite-jdbc:3.55.0.0`）、Flyway（Unix 秒时间戳版本）、MyBatis `4.1.0`（纯接口注解 SQL，无 XML）
+- **安全与编码规范**：`spring-security-crypto`（Argon2id）+ Spotless（ktlint）
+
+## 模块结构（`com.mewrix.noxfalcon.engine`）
+
+- `EngineHome`：启动主目录校验与路径解析（`--home` / `NOXFALCON_HOME`）
+- `storage/`：主库 `engine.db` 数据源配置
+- `database/`：业务库 `data/data.db` 数据源、Flyway 迁移与 MyBatis 会话工厂
+- `account/`：单用户 `admin`（`id = 1`）初始化与 `AccountMapper`
+- `session/`：不透明随机 Bearer 令牌会话管理（`SessionManager` / `SessionMapper`）
+- `auth/`：`AuthInterceptor` 与登录、登出、改密、改名接口
+- `i18n/`：基于 `Accept-Language` 请求头的国际化消息解析（`en` / `zh_CN`）
+- `web/`：`ApiResponse`、`ApiErrorCode`、`ApiResponseFactory`、`ApiResponseStatusAdvice` 与 `GlobalExceptionHandler`
+
+## 快速开始
+
+### 1. 构建与校验
+
+```powershell
+.\gradlew.bat spotlessCheck check --no-daemon
+```
+
+### 2. 启动引擎
+
+启动时必须通过 `--home` 参数或 `NOXFALCON_HOME` 环境变量指定主目录（用于存放 `engine.db`、`data/data.db` 与 `secrets/`）：
+
+```powershell
+.\gradlew.bat bootRun --args="--home=.noxfalcon"
+```
+
+首次启动会在 `<home>/secrets/admin-initial-password` 生成初始 `admin` 随机密码，并在控制台日志中输出文件路径。
+
+## 延伸文档
+
+- [系统架构与模块拓扑](docs/architecture.md)
+- [数据模型与迁移规范](docs/data-model.md)
+- [认证与会话模块](docs/modules/auth.md)
+- [Web 响应与国际化模块](docs/modules/web.md)
+- [架构决策记录 ADR-0001](docs/adr/0001-architecture-and-storage.md)
