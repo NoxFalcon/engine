@@ -102,7 +102,10 @@ class AuthWebMvcConfiguration(
             registry
                 .addInterceptor(authInterceptor)
                 .addPathPatterns("/api/**")
-                .excludePathPatterns("/api/v1/auth/login")
+                .excludePathPatterns(
+                    "/api/v1/auth/login",
+                    "/api/v1/devices/register",
+                )
 
         // 非生产环境放行 OpenAPI 文档端点，生产环境必须携带令牌访问
         if (!appContext.isProd()) {
