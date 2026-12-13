@@ -25,7 +25,10 @@ import org.apache.ibatis.session.Configuration as MyBatisConfiguration
  */
 @Configuration
 @MapperScan(
-    basePackages = ["com.mewrix.noxfalcon.engine.account"],
+    basePackages = [
+        "com.mewrix.noxfalcon.engine.account",
+        "com.mewrix.noxfalcon.engine.session",
+    ],
     sqlSessionFactoryRef = DataDatabase.SQL_SESSION_FACTORY_BEAN,
 )
 class DataDatabaseConfiguration {
@@ -94,6 +97,7 @@ class DataDatabase(
             .configure()
             .dataSource(dataSource)
             .locations("classpath:db/data")
+            .baselineOnMigrate(true)
             .load()
             .migrate()
     }
