@@ -46,13 +46,18 @@ class SessionManagerTest {
         }
 
         val expired = sessionManager.createSession(ttlSeconds = 60)
-        val record =
-            sessionMapper.findByTokenHash(
-                java.security.MessageDigest
-                    .getInstance("SHA-256")
-                    .digest(expired.token.toByteArray())
-                    .joinToString("") { "%02x".format(it) },
-            )!!
+        val tokenHash =
+            java.security.MessageDigest
+                .getInstance("SHA-256")
+                .digest(expired.token.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+        val record = sessionMapper.findByTokenHash(tokenHash)!!
+
+        // 验证有效会话在 verify 后会按滑动窗口向后续期
+        assertTrue(sessionManager.verify(expired.token))
+        val renewed = sessionMapper.findByTokenHash(tokenHash)!!
+        assertTrue(renewed.expiresAt > record.expiresAt)
+
         sessionMapper.deleteByTokenHash(record.tokenHash)
         sessionMapper.insert(
             tokenHash = record.tokenHash,

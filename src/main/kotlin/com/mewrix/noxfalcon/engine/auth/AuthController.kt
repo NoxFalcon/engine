@@ -115,7 +115,7 @@ class AuthController(
      * @param request 登录请求体
      * @return 成功返回令牌与过期时间，失败返回本地化错误响应
      */
-    @Operation(summary = "用户登录", description = "校验用户名与密码，通过后签发 Bearer 会话令牌（默认有效期 7 天）。")
+    @Operation(summary = "用户登录", description = "校验用户名与密码，通过后签发 Bearer 会话令牌（30 分钟滑动过期）。")
     @PostMapping("/login")
     fun login(
         @RequestBody request: LoginRequest,

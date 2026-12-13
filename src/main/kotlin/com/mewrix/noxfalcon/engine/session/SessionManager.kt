@@ -50,7 +50,7 @@ class SessionManager(
     }
 
     /**
-     * 校验原始令牌是否有效；若已过期则顺带清理并返回 `false`。
+     * 校验原始令牌是否有效；有效时按滑动窗口自动续期，若已过期则清理并返回 `false`。
      *
      * @param rawToken 客户端提交的原始令牌
      * @return 有效返回 `true`
@@ -68,6 +68,12 @@ class SessionManager(
         if (record.expiresAt <= now) {
             sessionMapper.deleteByTokenHash(tokenHash)
             return false
+        }
+
+        // 滑动窗口续期：仅在延长后确实大于当前过期时间时写库，减少同秒内重复更新
+        val renewedExpiresAt = now + DEFAULT_TTL_SECONDS
+        if (renewedExpiresAt > record.expiresAt) {
+            sessionMapper.updateExpiresAt(tokenHash, renewedExpiresAt)
         }
 
         return true
@@ -118,7 +124,7 @@ class SessionManager(
     }
 
     companion object {
-        const val DEFAULT_TTL_SECONDS: Long = 7L * 24 * 60 * 60
+        const val DEFAULT_TTL_SECONDS: Long = 30L * 60
         private const val TOKEN_BYTES = 32
     }
 }

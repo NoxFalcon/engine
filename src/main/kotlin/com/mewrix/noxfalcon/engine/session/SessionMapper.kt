@@ -4,6 +4,7 @@ import org.apache.ibatis.annotations.Delete
 import org.apache.ibatis.annotations.Insert
 import org.apache.ibatis.annotations.Param
 import org.apache.ibatis.annotations.Select
+import org.apache.ibatis.annotations.Update
 
 /**
  * 会话记录持久化实体，仅存储令牌摘要与有效期。
@@ -57,6 +58,24 @@ interface SessionMapper {
     fun findByTokenHash(
         @Param("tokenHash") tokenHash: String,
     ): SessionRecord?
+
+    /**
+     * 刷新指定令牌的过期时间（滑动窗口续期）。
+     *
+     * @param tokenHash 令牌 SHA-256 摘要
+     * @param expiresAt 新的过期时间（Unix 秒）
+     */
+    @Update(
+        """
+        UPDATE sessions
+        SET expires_at = #{expiresAt}
+        WHERE token_hash = #{tokenHash}
+        """,
+    )
+    fun updateExpiresAt(
+        @Param("tokenHash") tokenHash: String,
+        @Param("expiresAt") expiresAt: Long,
+    )
 
     /**
      * 删除指定令牌摘要对应的会话。
