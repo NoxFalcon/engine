@@ -5,13 +5,13 @@
 ## 技术栈
 
 - **语言与运行时**：Kotlin `2.4.21` / Java `25`
-- **框架**：Spring Boot `4.2.0`（WebMVC、JDBC）
+- **框架**：Spring Boot `4.2.0`（WebMVC、JDBC、OpenAPI）
 - **数据与迁移**：SQLite（`sqlite-jdbc:3.55.0.0`）、Flyway（Unix 秒时间戳版本）、MyBatis `4.1.0`（纯接口注解 SQL，无 XML）
 - **安全与编码规范**：`spring-security-crypto`（Argon2id）+ Spotless（ktlint）
 
 ## 模块结构（`com.mewrix.noxfalcon.engine`）
 
-- `EngineHome`：启动主目录校验与路径解析（`--home` / `NOXFALCON_HOME`）
+- `AppContext`：应用运行时上下文，统一管理主目录（`--home` / `NOXFALCON_HOME`）与运行环境（`--env` / `NOXFALCON_ENV`）
 - `storage/`：主库 `engine.db` 数据源配置
 - `database/`：业务库 `data/data.db` 数据源、Flyway 迁移与 MyBatis 会话工厂
 - `account/`：单用户 `admin`（`id = 1`）初始化与 `AccountMapper`
@@ -30,13 +30,13 @@
 
 ### 2. 启动引擎
 
-启动时必须通过 `--home` 参数或 `NOXFALCON_HOME` 环境变量指定主目录（用于存放 `engine.db`、`data/data.db` 与 `secrets/`）：
+启动时必须通过 `--home` 参数或 `NOXFALCON_HOME` 环境变量指定主目录（用于存放 `engine.db`、`data/data.db` 与 `secrets/`）；可选通过 `--env` 或 `NOXFALCON_ENV` 指定运行环境（`dev` / `prod`，默认 `dev`）：
 
 ```powershell
 .\gradlew.bat bootRun --args="--home=.noxfalcon"
 ```
 
-首次启动会在 `<home>/secrets/admin-initial-password` 生成初始 `admin` 随机密码，并在控制台日志中输出文件路径。
+首次启动会在 `<home>/secrets/admin-initial-password` 生成初始 `admin` 随机密码，并在控制台日志中输出文件路径。接口契约可通过 `GET /api/openapi.json` 获取（非 `prod` 环境可直接访问，`prod` 环境需携带 Bearer 令牌）。
 
 ## 延伸文档
 
