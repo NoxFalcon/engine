@@ -4,14 +4,26 @@
 
 ```mermaid
 flowchart LR
-    Client["HTTP 客户端 / Console"] --> AuthInterceptor["auth.AuthInterceptor"]
+    Console["HTTP 客户端 / Console"] --> CorsFilter["web.WebCorsConfiguration (CorsFilter)"]
+    Talon["Talon 设备代理"] --> CorsFilter
+    CorsFilter --> TalonFilter["device.TalonRequestFilter"]
+    TalonFilter --> AuthInterceptor["auth.AuthInterceptor"]
     AuthInterceptor --> AuthController["auth.AuthController"]
+    AuthInterceptor --> DeviceController["device.DeviceController"]
+    TalonFilter --> DeviceController
+    DeviceController --> EnrollmentTokenManager["device.EnrollmentTokenManager (In-Memory)"]
+    DeviceController --> DeviceRegistry["device.DeviceRegistry (In-Memory)"]
+    TalonFilter --> TalonVerifier["device.TalonRequestVerifier"]
+    TalonVerifier --> DeviceRegistry
     AuthController --> AccountMapper["account.AccountMapper"]
     AuthController --> SessionManager["session.SessionManager"]
     AuthController --> ApiResponseFactory["web.ApiResponseFactory"]
+    DeviceController --> ApiResponseFactory
     AuthInterceptor --> ApiResponseFactory
+    TalonFilter --> ApiResponseFactory
     ApiResponseFactory --> I18n["i18n.I18n"]
     AuthController --> StatusAdvice["web.ApiResponseStatusAdvice"]
+    DeviceController --> StatusAdvice
     GlobalEx["web.GlobalExceptionHandler"] --> ApiResponseFactory
     AccountMapper --> DataDB["database.DataDatabase (data/data.db)"]
     SessionManager --> DataDB
@@ -29,6 +41,7 @@ flowchart LR
 | `database` | 在 `engine.db` 就绪后初始化 `<home>/data/data.db`，执行 `db/data/` 迁移并绑定 MyBatis | [数据模型与迁移规范](data-model.md) |
 | `account` | 首次启动生成 `admin` 账户（固定 `id = 1`、Argon2id 哈希），初始密码写入 `<home>/secrets/` | [认证与会话模块](modules/auth.md) |
 | `session` | 签发 32 字节不透明随机 Bearer 令牌，库内仅存 SHA-256 摘要，支持过期清理与全量吊销 | [认证与会话模块](modules/auth.md) |
-| `auth` | `AuthInterceptor` 保护 `/api/**`（放行 `/api/v1/auth/login`），提供登录、登出、改密、改名接口 | [认证与会话模块](modules/auth.md) |
+| `auth` | `AuthInterceptor` 保护 `/api/**`（放行 `/api/v1/auth/login` 与 `/api/v1/devices/register`），提供登录、登出与凭据修改接口 | [认证与会话模块](modules/auth.md) |
+| `device` | 内存一次性注册码签发、基于 Ed25519/X25519 双公钥的设备注册及 `TalonRequestFilter` 时间戳/签名校验 | [设备接入与安全模块](modules/device.md) |
 | `i18n` | 基于 `Accept-Language` 解析 `ApiErrorCode.tag`，缺省语言固定回落英文 | [Web 响应与国际化模块](modules/web.md) |
-| `web` | 统一响应体 `ApiResponse`、状态码自动回写 `ApiResponseStatusAdvice` 与全局异常兜底 `GlobalExceptionHandler` | [Web 响应与国际化模块](modules/web.md) |
+| `web` | 统一响应体 `ApiResponse`、状态码自动回写 `ApiResponseStatusAdvice`、全局异常兜底 `GlobalExceptionHandler` 与 `WebCorsConfiguration` | [Web 响应与国际化模块](modules/web.md) |

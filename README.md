@@ -16,9 +16,10 @@
 - `database/`：业务库 `data/data.db` 数据源、Flyway 迁移与 MyBatis 会话工厂
 - `account/`：单用户 `admin`（`id = 1`）初始化与 `AccountMapper`
 - `session/`：不透明随机 Bearer 令牌会话管理（`SessionManager` / `SessionMapper`）
-- `auth/`：`AuthInterceptor` 与登录、登出、改密、改名接口
+- `auth/`：`AuthInterceptor` 与登录、登出、凭据修改接口
+- `device/`：一次性注册码（`EnrollmentTokenManager`）、内存设备注册表（`DeviceRegistry`）、`TalonRequestFilter` 与 `TalonRequestVerifier`
 - `i18n/`：基于 `Accept-Language` 请求头的国际化消息解析（`en` / `zh_CN`）
-- `web/`：`ApiResponse`、`ApiErrorCode`、`ApiResponseFactory`、`ApiResponseStatusAdvice` 与 `GlobalExceptionHandler`
+- `web/`：`ApiResponse`、`ApiErrorCode`、`ApiResponseFactory`、`ApiResponseStatusAdvice`、`GlobalExceptionHandler` 与 `WebCorsConfiguration`
 
 ## 快速开始
 
@@ -43,5 +44,6 @@
 - [系统架构与模块拓扑](docs/architecture.md)
 - [数据模型与迁移规范](docs/data-model.md)
 - [认证与会话模块](docs/modules/auth.md)
+- [设备接入与安全模块](docs/modules/device.md)
 - [Web 响应与国际化模块](docs/modules/web.md)
 - [架构决策记录 ADR-0001](docs/adr/0001-architecture-and-storage.md)
