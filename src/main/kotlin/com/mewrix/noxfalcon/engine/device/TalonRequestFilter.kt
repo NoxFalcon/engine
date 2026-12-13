@@ -14,6 +14,7 @@ import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import org.springframework.web.servlet.LocaleResolver
 import tools.jackson.databind.ObjectMapper
 import java.io.BufferedReader
 import java.io.ByteArrayInputStream
@@ -30,6 +31,7 @@ class TalonRequestFilter(
     private val talonRequestVerifier: TalonRequestVerifier,
     private val objectMapper: ObjectMapper,
     private val responseFactory: ApiResponseFactory,
+    private val localeResolver: LocaleResolver,
 ) : OncePerRequestFilter() {
     /**
      * 仅拦截 `talon` 设备接口路径，跳过预检请求与管理员签发接口 `/api/v1/devices/tokens`。
@@ -59,7 +61,7 @@ class TalonRequestFilter(
     ) {
         val timestamp = request.getHeader(TalonRequestVerifier.TIMESTAMP_HEADER)
         if (!talonRequestVerifier.verifyTimestamp(timestamp)) {
-            writeError(response, DeviceErrorCode.INVALID_TIMESTAMP)
+            writeError(request, response, DeviceErrorCode.INVALID_TIMESTAMP)
             return
         }
 
@@ -71,7 +73,7 @@ class TalonRequestFilter(
 
         // 先按声明长度快速拒绝超限请求，再执行有界读取，避免恶意大包触发 OOM
         if (request.contentLengthLong > MAX_CACHED_BODY_BYTES) {
-            writeError(response, DeviceErrorCode.PAYLOAD_TOO_LARGE)
+            writeError(request, response, DeviceErrorCode.PAYLOAD_TOO_LARGE)
             return
         }
 
@@ -79,7 +81,7 @@ class TalonRequestFilter(
             try {
                 readBoundedBody(request)
             } catch (_: BodyTooLargeException) {
-                writeError(response, DeviceErrorCode.PAYLOAD_TOO_LARGE)
+                writeError(request, response, DeviceErrorCode.PAYLOAD_TOO_LARGE)
                 return
             }
 
@@ -96,7 +98,7 @@ class TalonRequestFilter(
                 rawSignature = signature,
             )
         ) {
-            writeError(response, DeviceErrorCode.INVALID_SIGNATURE)
+            writeError(request, response, DeviceErrorCode.INVALID_SIGNATURE)
             return
         }
 
@@ -106,14 +108,17 @@ class TalonRequestFilter(
     /**
      * 向客户端写入统一的错误 JSON 响应。
      *
+     * @param request 当前 HTTP 请求
      * @param response 当前 HTTP 响应
      * @param errorCode 设备模块错误码
      */
     private fun writeError(
+        request: HttpServletRequest,
         response: HttpServletResponse,
         errorCode: ApiErrorCode,
     ) {
-        val body = responseFactory.error(errorCode)
+        val locale = localeResolver.resolveLocale(request)
+        val body = responseFactory.error(errorCode, locale)
         response.status = errorCode.httpStatus.value()
         response.contentType = MediaType.APPLICATION_JSON_VALUE
         response.characterEncoding = Charsets.UTF_8.name()

@@ -12,6 +12,7 @@ import org.springframework.http.server.ServerHttpResponse
 import org.springframework.stereotype.Component
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice
+import java.util.Locale
 
 /**
  * 统一 HTTP 接口响应体结构。
@@ -157,6 +158,20 @@ class ApiResponseFactory(
         errorCode: ApiErrorCode,
         vararg args: Any,
     ): ApiResponse<Nothing> = ApiResponse.error(errorCode, i18n.getMessage(errorCode, *args))
+
+    /**
+     * 基于错误码与指定区域构建失败响应（适用于尚未进入 DispatcherServlet 的过滤器层）。
+     *
+     * @param errorCode 模块错误码
+     * @param locale 目标区域
+     * @param args 消息占位符参数
+     * @return 统一失败响应
+     */
+    fun error(
+        errorCode: ApiErrorCode,
+        locale: Locale,
+        vararg args: Any,
+    ): ApiResponse<Nothing> = ApiResponse.error(errorCode, i18n.getMessage(errorCode, locale, *args))
 }
 
 /**

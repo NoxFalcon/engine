@@ -20,7 +20,7 @@ import java.nio.file.Path
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-class AuthInterceptorTest {
+class AuthFilterTest {
     @LocalServerPort
     var port: Int = 0
 

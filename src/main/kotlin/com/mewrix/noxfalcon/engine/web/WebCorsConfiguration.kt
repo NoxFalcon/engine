@@ -1,10 +1,9 @@
 package com.mewrix.noxfalcon.engine.web
 
-import org.springframework.beans.factory.annotation.Value
+import org.springframework.boot.web.servlet.FilterRegistrationBean
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.Ordered
-import org.springframework.core.annotation.Order
 import org.springframework.web.cors.CorsConfiguration
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource
 import org.springframework.web.filter.CorsFilter
@@ -33,13 +32,12 @@ class WebCorsConfiguration : WebMvcConfigurer {
     }
 
     /**
-     * 注册全局 [CorsFilter]，优先于所有业务过滤器与鉴权拦截器执行。
+     * 注册全局 [CorsFilter]，优先于所有业务与鉴权过滤器执行。
      *
-     * @return 最高优先级的 CORS 过滤器
+     * @return 最高优先级的 CORS 过滤器注册 Bean
      */
     @Bean
-    @Order(Ordered.HIGHEST_PRECEDENCE)
-    fun corsFilter(): CorsFilter {
+    fun corsFilter(): FilterRegistrationBean<CorsFilter> {
         val config =
             CorsConfiguration().apply {
                 this.allowedOrigins = this@WebCorsConfiguration.allowedOrigins
@@ -53,7 +51,9 @@ class WebCorsConfiguration : WebMvcConfigurer {
                 registerCorsConfiguration("/**", config)
             }
 
-        return CorsFilter(source)
+        return FilterRegistrationBean(CorsFilter(source)).apply {
+            order = Ordered.HIGHEST_PRECEDENCE
+        }
     }
 
     companion object {

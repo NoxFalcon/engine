@@ -57,4 +57,18 @@ class I18n(
         errorCode: ApiErrorCode,
         vararg args: Any,
     ): String = getMessage(errorCode.tag, *args)
+
+    /**
+     * 按指定区域与状态码契约标签解析本地化消息。
+     *
+     * @param errorCode 状态码实例
+     * @param locale 目标区域
+     * @param args 占位符参数
+     * @return 本地化后的消息文本
+     */
+    fun getMessage(
+        errorCode: ApiErrorCode,
+        locale: Locale,
+        vararg args: Any,
+    ): String = messageSource.getMessage(errorCode.tag, args, errorCode.tag, locale) ?: errorCode.tag
 }

@@ -137,7 +137,7 @@ class AuthController(
         @Parameter(hidden = true)
         @RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?,
     ): ApiResponse<Unit> {
-        AuthInterceptor.extractBearerToken(authorization)?.let(sessionManager::revoke)
+        AuthFilter.extractBearerToken(authorization)?.let(sessionManager::revoke)
         return responseFactory.ok()
     }
 
