@@ -77,36 +77,22 @@ interface AccountMapper {
     )
 
     /**
-     * 更新唯一账户（`id = 1`）的用户名。
+     * 按需更新唯一账户（`id = 1`）的用户名或密码哈希（传入 `null` 的字段保持不变）。
      *
-     * @param username 新用户名
+     * @param username 新用户名，`null` 表示不修改
+     * @param passwordHash 新的 Argon2id 密码哈希，`null` 表示不修改
      * @return 受影响行数
      */
     @Update(
         """
         UPDATE accounts
-        SET username = #{username}
+        SET username = COALESCE(#{username}, username),
+            password_hash = COALESCE(#{passwordHash}, password_hash)
         WHERE id = 1
         """,
     )
-    fun updateUsername(
-        @Param("username") username: String,
-    ): Int
-
-    /**
-     * 更新唯一账户（`id = 1`）的密码哈希。
-     *
-     * @param passwordHash 新的 Argon2id 密码哈希
-     * @return 受影响行数
-     */
-    @Update(
-        """
-        UPDATE accounts
-        SET password_hash = #{passwordHash}
-        WHERE id = 1
-        """,
-    )
-    fun updatePasswordHash(
-        @Param("passwordHash") passwordHash: String,
+    fun updateCredentials(
+        @Param("username") username: String?,
+        @Param("passwordHash") passwordHash: String?,
     ): Int
 }

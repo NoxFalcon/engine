@@ -117,30 +117,53 @@ class AuthControllerTest {
                 .get("data")
                 .get("token")
                 .asString()
-        val passwordUri = URI.create("http://localhost:$port/api/v1/auth/password")
+        val credentialsUri = URI.create("http://localhost:$port/api/v1/auth/credentials")
+
+        // 新用户名与新密码同时为空返回 400
+        val emptyUpdateRes =
+            sendJson(
+                "PATCH",
+                credentialsUri,
+                objectMapper.writeValueAsString(
+                    mapOf(
+                        "currentPassword" to initialPassword,
+                        "newUsername" to "  ",
+                        "newPassword" to "",
+                    ),
+                ),
+                activeToken,
+            )
+        assertEquals(400, emptyUpdateRes.statusCode())
+        assertTrue(emptyUpdateRes.body().contains("EMPTY_CREDENTIALS_UPDATE"))
 
         val weakRes =
-            postJson(
-                passwordUri,
-                objectMapper.writeValueAsString(mapOf("oldPassword" to initialPassword, "newPassword" to "123")),
+            sendJson(
+                "PATCH",
+                credentialsUri,
+                objectMapper.writeValueAsString(mapOf("currentPassword" to initialPassword, "newPassword" to "123")),
                 activeToken,
             )
         assertEquals(400, weakRes.statusCode())
         assertTrue(weakRes.body().contains("WEAK_PASSWORD"))
 
         val wrongOldRes =
-            postJson(
-                passwordUri,
-                objectMapper.writeValueAsString(mapOf("oldPassword" to "wrong-old", "newPassword" to "NewPass123!")),
+            sendJson(
+                "PATCH",
+                credentialsUri,
+                objectMapper.writeValueAsString(
+                    mapOf("currentPassword" to "wrong-old", "newPassword" to "NewPass123!"),
+                ),
                 activeToken,
             )
         assertEquals(401, wrongOldRes.statusCode())
 
+        // 仅修改密码（newUsername 留空保持不变）
         val changeRes =
-            postJson(
-                passwordUri,
+            sendJson(
+                "PATCH",
+                credentialsUri,
                 objectMapper.writeValueAsString(
-                    mapOf("oldPassword" to initialPassword, "newPassword" to "NewPass123!"),
+                    mapOf("currentPassword" to initialPassword, "newUsername" to "", "newPassword" to "NewPass123!"),
                 ),
                 activeToken,
             )
@@ -158,7 +181,7 @@ class AuthControllerTest {
             )
         assertEquals(401, revokedCheck.statusCode())
 
-        // 旧密码失效，新密码可正常登录
+        // 旧密码失效，新密码与原用户名可正常登录
         val oldPassLogin =
             postJson(
                 loginUri,
@@ -173,18 +196,18 @@ class AuthControllerTest {
             )
         assertEquals(200, newPassLogin.statusCode())
 
-        // 修改用户名后，旧用户名不可登录，新用户名可正常登录
+        // 仅修改用户名（newPassword 留空保持不变）
         val postChangeToken =
             objectMapper
                 .readTree(newPassLogin.body())
                 .get("data")
                 .get("token")
                 .asString()
-        val usernameUri = URI.create("http://localhost:$port/api/v1/auth/username")
         val renameRes =
-            postJson(
-                usernameUri,
-                objectMapper.writeValueAsString(mapOf("password" to "NewPass123!", "newUsername" to "nox")),
+            sendJson(
+                "PATCH",
+                credentialsUri,
+                objectMapper.writeValueAsString(mapOf("currentPassword" to "NewPass123!", "newUsername" to "nox")),
                 postChangeToken,
             )
         assertEquals(200, renameRes.statusCode())
@@ -202,6 +225,23 @@ class AuthControllerTest {
                 objectMapper.writeValueAsString(mapOf("username" to "nox", "password" to "NewPass123!")),
             )
         assertEquals(200, newUsernameLogin.statusCode())
+    }
+
+    private fun sendJson(
+        method: String,
+        uri: URI,
+        json: String,
+        bearerToken: String? = null,
+    ): HttpResponse<String> {
+        val builder =
+            HttpRequest
+                .newBuilder(uri)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .method(method, HttpRequest.BodyPublishers.ofString(json))
+        if (bearerToken != null) {
+            builder.header("Authorization", "Bearer $bearerToken")
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
     }
 
     private fun postJson(

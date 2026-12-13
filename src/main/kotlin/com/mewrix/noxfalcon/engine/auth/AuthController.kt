@@ -14,6 +14,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
@@ -33,7 +34,7 @@ enum class AuthErrorCode(
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "auth.unauthorized"),
     BLANK_CREDENTIALS(HttpStatus.BAD_REQUEST, "auth.blank_credentials"),
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "auth.invalid_credentials"),
-    BLANK_PASSWORD_CHANGE(HttpStatus.BAD_REQUEST, "auth.blank_password_change"),
+    EMPTY_CREDENTIALS_UPDATE(HttpStatus.BAD_REQUEST, "auth.empty_credentials_update"),
     WEAK_PASSWORD(HttpStatus.BAD_REQUEST, "auth.weak_password"),
     ;
 
@@ -70,31 +71,20 @@ data class LoginResponse(
 )
 
 /**
- * 修改密码请求载荷。
+ * 修改账户凭据请求载荷（新用户名与新密码留空则保持不变，但不可同时为空）。
  *
- * @property oldPassword 原密码
- * @property newPassword 新密码
+ * @property currentPassword 当前密码
+ * @property newUsername 新用户名（留空或省略则保持不变）
+ * @property newPassword 新密码（至少 8 位，留空或省略则保持不变）
  */
-@Schema(description = "修改密码请求体")
-data class ChangePasswordRequest(
+@Schema(description = "修改账户凭据请求体")
+data class UpdateCredentialsRequest(
     @field:Schema(description = "当前密码", requiredMode = Schema.RequiredMode.REQUIRED)
-    val oldPassword: String = "",
-    @field:Schema(description = "新密码（至少 8 位）", minLength = 8, requiredMode = Schema.RequiredMode.REQUIRED)
-    val newPassword: String = "",
-)
-
-/**
- * 修改用户名请求载荷。
- *
- * @property password 当前密码
- * @property newUsername 新用户名
- */
-@Schema(description = "修改用户名请求体")
-data class ChangeUsernameRequest(
-    @field:Schema(description = "当前密码", requiredMode = Schema.RequiredMode.REQUIRED)
-    val password: String = "",
-    @field:Schema(description = "新用户名", example = "nox", requiredMode = Schema.RequiredMode.REQUIRED)
-    val newUsername: String = "",
+    val currentPassword: String = "",
+    @field:Schema(description = "新用户名（留空或省略则保持不变）", example = "nox")
+    val newUsername: String? = null,
+    @field:Schema(description = "新密码（至少 8 位，留空或省略则保持不变）", minLength = 8)
+    val newPassword: String? = null,
 )
 
 /**
@@ -152,60 +142,38 @@ class AuthController(
     }
 
     /**
-     * 修改唯一账户（`id = 1`）用户名并吊销全部既有会话。
+     * 更新唯一账户（`id = 1`）的用户名与/或密码，并吊销全部既有会话。
      *
-     * @param request 修改用户名请求体
+     * @param request 修改凭据请求体
      * @return 统一成功或失败响应
      */
-    @Operation(summary = "修改用户名", description = "校验当前密码后更新唯一账户用户名，并使所有既有会话失效。")
+    @Operation(
+        summary = "修改账户凭据",
+        description = "校验当前密码后按需更新用户名或密码（留空则保持不变，不可同时为空），并使所有既有会话失效。",
+    )
     @SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)
-    @PostMapping("/username")
-    fun changeUsername(
-        @RequestBody request: ChangeUsernameRequest,
+    @PatchMapping("/credentials")
+    fun updateCredentials(
+        @RequestBody request: UpdateCredentialsRequest,
     ): ApiResponse<Unit> {
-        val newUsername = request.newUsername.trim()
-        if (newUsername.isEmpty() || request.password.isEmpty()) {
-            return responseFactory.error(AuthErrorCode.BLANK_CREDENTIALS)
-        }
+        val targetUsername = request.newUsername?.trim()?.takeIf { it.isNotEmpty() }
+        val targetPassword = request.newPassword?.takeIf { it.isNotBlank() }
 
-        val account = accountMapper.findSingle()
-        if (account == null || !passwordEncoder.matches(request.password, account.passwordHash)) {
-            return responseFactory.error(AuthErrorCode.INVALID_CREDENTIALS)
+        if (request.currentPassword.isEmpty() || (targetUsername == null && targetPassword == null)) {
+            return responseFactory.error(AuthErrorCode.EMPTY_CREDENTIALS_UPDATE)
         }
-
-        accountMapper.updateUsername(newUsername)
-        // 改名后清空所有会话，强制使用新用户名重新认证
-        sessionManager.revokeAll()
-        return responseFactory.ok()
-    }
-
-    /**
-     * 修改唯一账户（`id = 1`）密码并吊销全部既有会话。
-     *
-     * @param request 修改密码请求体
-     * @return 统一成功或失败响应
-     */
-    @Operation(summary = "修改密码", description = "校验当前密码后更新唯一账户密码（至少 8 位），并使所有既有会话失效。")
-    @SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)
-    @PostMapping("/password")
-    fun changePassword(
-        @RequestBody request: ChangePasswordRequest,
-    ): ApiResponse<Unit> {
-        if (request.oldPassword.isEmpty() || request.newPassword.isBlank()) {
-            return responseFactory.error(AuthErrorCode.BLANK_PASSWORD_CHANGE)
-        }
-        if (request.newPassword.length < MIN_PASSWORD_LENGTH) {
+        if (targetPassword != null && targetPassword.length < MIN_PASSWORD_LENGTH) {
             return responseFactory.error(AuthErrorCode.WEAK_PASSWORD)
         }
 
         val account = accountMapper.findSingle()
-        if (account == null || !passwordEncoder.matches(request.oldPassword, account.passwordHash)) {
+        if (account == null || !passwordEncoder.matches(request.currentPassword, account.passwordHash)) {
             return responseFactory.error(AuthErrorCode.INVALID_CREDENTIALS)
         }
 
-        val newHash = requireNotNull(passwordEncoder.encode(request.newPassword))
-        accountMapper.updatePasswordHash(newHash)
-        // 改密后清空所有会话，强制旧令牌立即失效
+        val newHash = targetPassword?.let { requireNotNull(passwordEncoder.encode(it)) }
+        accountMapper.updateCredentials(username = targetUsername, passwordHash = newHash)
+        // 凭据变更后清空所有会话，强制重新认证
         sessionManager.revokeAll()
         return responseFactory.ok()
     }
