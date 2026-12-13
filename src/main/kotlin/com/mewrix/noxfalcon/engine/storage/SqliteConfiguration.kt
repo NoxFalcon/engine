@@ -1,6 +1,6 @@
 package com.mewrix.noxfalcon.engine.storage
 
-import com.mewrix.noxfalcon.engine.bootstrap.EngineHome
+import com.mewrix.noxfalcon.engine.EngineHome
 import com.zaxxer.hikari.HikariDataSource
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.ConfigurationProperties
@@ -8,6 +8,7 @@ import org.springframework.boot.jdbc.DataSourceBuilder
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Primary
 
 /**
  * SQLite 存储配置，结合 `application.yaml` 与引擎主目录初始化 `engine.db`。
@@ -23,6 +24,7 @@ class SqliteConfiguration {
      * @param properties Spring 数据源基础配置
      * @return SQLite Hikari 数据源
      */
+    @Primary
     @Bean(destroyMethod = "close")
     @ConfigurationProperties("spring.datasource.hikari")
     fun dataSource(
