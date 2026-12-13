@@ -7,10 +7,9 @@ import java.security.interfaces.XECPublicKey
 import java.security.spec.X509EncodedKeySpec
 import java.time.Instant
 import java.util.Base64
-import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 内存中的已注册设备记录（以规范化后的 Ed25519 公钥作为唯一标识，暂未持久化到数据库）。
+ * 已注册设备持久化记录（以规范化后的 Ed25519 公钥作为唯一主键）。
  *
  * @property publicKey 规范化后的 Base64URL（无填充）编码 Ed25519 公钥（X.509 SPKI，用于身份标识与验签）
  * @property encPublicKey 规范化后的 Base64URL（无填充）编码 X25519 公钥（X.509 SPKI，用于服务端向设备单向加密）
@@ -25,12 +24,12 @@ data class RegisteredDevice(
 )
 
 /**
- * 基于内存的已注册设备存储，提供设备注册与 Ed25519 公钥校验能力。
+ * 基于 `data.db` 的设备注册表，提供设备持久化注册与 Curve25519 公钥校验规范化能力。
  */
 @Component
-class DeviceRegistry {
-    private val devices = ConcurrentHashMap<String, RegisteredDevice>()
-
+class DeviceRegistry(
+    private val deviceMapper: DeviceMapper,
+) {
     /**
      * 以规范化后的 Ed25519 公钥作为唯一标识原子注册设备，若公钥已存在则返回 `null`。
      *
@@ -45,23 +44,33 @@ class DeviceRegistry {
         name: String,
     ): RegisteredDevice? {
         val now = Instant.now().epochSecond
-        val device =
-            RegisteredDevice(
+        val inserted =
+            deviceMapper.insertIfAbsent(
                 publicKey = normalizedPublicKey,
                 encPublicKey = normalizedEncPublicKey,
                 name = name,
                 registeredAt = now,
+                updatedAt = now,
             )
-        return if (devices.putIfAbsent(normalizedPublicKey, device) == null) device else null
+        if (inserted <= 0) {
+            return null
+        }
+        return RegisteredDevice(
+            publicKey = normalizedPublicKey,
+            encPublicKey = normalizedEncPublicKey,
+            name = name,
+            registeredAt = now,
+        )
     }
 
     /**
-     * 按规范化后的 Ed25519 公钥查询内存中的设备记录。
+     * 按规范化后的 Ed25519 公钥查询已注册设备记录。
      *
      * @param normalizedPublicKey 规范化后的 Ed25519 公钥
      * @return 设备记录，不存在时返回 `null`
      */
-    fun findByPublicKey(normalizedPublicKey: String): RegisteredDevice? = devices[normalizedPublicKey]
+    fun findByPublicKey(normalizedPublicKey: String): RegisteredDevice? =
+        deviceMapper.findByPublicKey(normalizedPublicKey)
 
     /**
      * 校验并规范化 Base64URL（无填充）编码的 Ed25519 公钥（支持 32 字节原始公钥或 X.509 SPKI 格式）。

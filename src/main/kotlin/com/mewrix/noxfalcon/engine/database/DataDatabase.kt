@@ -27,6 +27,7 @@ import org.apache.ibatis.session.Configuration as MyBatisConfiguration
 @MapperScan(
     basePackages = [
         "com.mewrix.noxfalcon.engine.account",
+        "com.mewrix.noxfalcon.engine.device",
         "com.mewrix.noxfalcon.engine.session",
     ],
     sqlSessionFactoryRef = DataDatabase.SQL_SESSION_FACTORY_BEAN,

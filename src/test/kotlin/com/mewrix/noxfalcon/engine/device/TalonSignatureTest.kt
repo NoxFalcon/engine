@@ -1,22 +1,35 @@
 package com.mewrix.noxfalcon.engine.device
 
+import com.mewrix.noxfalcon.engine.AppContextConfiguration
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.test.annotation.DirtiesContext
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
 import java.io.ByteArrayInputStream
+import java.nio.file.Path
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.time.Instant
 import java.util.Base64
 
+@SpringBootTest
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class TalonSignatureTest {
+    @Autowired
+    lateinit var registry: DeviceRegistry
+
+    @Autowired
+    lateinit var verifier: TalonRequestVerifier
+
     @Test
     fun `verifies registered device ed25519 signature and rejects tampering or unknown devices`() {
-        val registry = DeviceRegistry()
-        val verifier = TalonRequestVerifier(registry)
-
         val signPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
         val encPair = KeyPairGenerator.getInstance("X25519").generateKeyPair()
         val spkiPublicKey = Base64.getUrlEncoder().withoutPadding().encodeToString(signPair.public.encoded)
@@ -104,6 +117,18 @@ class TalonSignatureTest {
         val oversized = ByteArray(17) { 0x41 }
         assertThrows(RuntimeException::class.java) {
             TalonRequestFilter.readBoundedBytes(ByteArrayInputStream(oversized), maxBytes = 16)
+        }
+    }
+
+    companion object {
+        @TempDir
+        @JvmStatic
+        lateinit var tempHomeDir: Path
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun registerHome(registry: DynamicPropertyRegistry) {
+            registry.add(AppContextConfiguration.HOME_ENV) { tempHomeDir.toString() }
         }
     }
 }
