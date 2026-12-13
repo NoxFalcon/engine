@@ -2,6 +2,7 @@ package com.mewrix.noxfalcon.engine.web
 
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.mewrix.noxfalcon.engine.i18n.I18n
+import io.swagger.v3.oas.annotations.media.Schema
 import org.springframework.core.MethodParameter
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -21,9 +22,13 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice
  * @property data 业务载荷，无数据时为 `null`
  * @property httpStatus 对应的 HTTP 状态码（仅用于服务端自动回写状态码，不序列化输出）
  */
+@Schema(description = "统一 HTTP 接口响应体")
 data class ApiResponse<out T>(
+    @field:Schema(description = "语义化状态码（OK 表示成功，其余为错误码）", example = "OK")
     val code: String,
+    @field:Schema(description = "本地化提示信息", example = "ok")
     val message: String,
+    @field:Schema(description = "业务数据载荷，无数据时为 null")
     val data: T? = null,
     @field:JsonIgnore
     val httpStatus: HttpStatus = HttpStatus.OK,
