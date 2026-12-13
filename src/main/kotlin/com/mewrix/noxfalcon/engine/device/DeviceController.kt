@@ -5,15 +5,12 @@ import com.mewrix.noxfalcon.engine.web.ApiResponse
 import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
 import com.mewrix.noxfalcon.engine.web.OpenApiConfiguration
 import io.swagger.v3.oas.annotations.Operation
-import io.swagger.v3.oas.annotations.Parameter
-import io.swagger.v3.oas.annotations.enums.ParameterIn
 import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
-import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
@@ -51,52 +48,6 @@ data class EnrollmentTokenResponse(
     val token: String,
     @field:Schema(description = "注册码过期时间（Unix 秒级时间戳）", example = "1797166558")
     val expiresAt: Long,
-)
-
-/**
- * `talon` 设备注册请求载荷。
- *
- * @property enrollmentToken Console 签发的一次性注册码
- * @property name 设备名称
- * @property publicKey Base64URL（无填充）编码的 Ed25519 公钥（设备唯一标识与请求验签）
- * @property encPublicKey Base64URL（无填充）编码的 X25519 公钥（用于服务端向设备单向加密）
- */
-@Schema(description = "设备注册请求体")
-data class RegisterDeviceRequest(
-    @field:Schema(description = "一次性设备注册码", requiredMode = Schema.RequiredMode.REQUIRED)
-    val enrollmentToken: String = "",
-    @field:Schema(description = "设备显示名称", example = "workstation-01", requiredMode = Schema.RequiredMode.REQUIRED)
-    val name: String = "",
-    @field:Schema(
-        description = "Base64URL（无填充）编码的 Ed25519 公钥（作为设备唯一标识与签名验签）",
-        requiredMode = Schema.RequiredMode.REQUIRED,
-    )
-    val publicKey: String = "",
-    @field:Schema(
-        description = "Base64URL（无填充）编码的 X25519 公钥（用于服务端向设备单向加密）",
-        requiredMode = Schema.RequiredMode.REQUIRED,
-    )
-    val encPublicKey: String = "",
-)
-
-/**
- * 设备注册成功响应载荷。
- *
- * @property publicKey 规范化后的 Ed25519 公钥（设备唯一标识）
- * @property encPublicKey 规范化后的 X25519 公钥
- * @property name 设备名称
- * @property registeredAt 注册时间（Unix 秒）
- */
-@Schema(description = "设备注册成功响应数据")
-data class RegisterDeviceResponse(
-    @field:Schema(description = "规范化后的 Base64URL（无填充）Ed25519 公钥（设备唯一标识）")
-    val publicKey: String,
-    @field:Schema(description = "规范化后的 Base64URL（无填充）X25519 公钥")
-    val encPublicKey: String,
-    @field:Schema(description = "设备显示名称")
-    val name: String,
-    @field:Schema(description = "注册时间（Unix 秒级时间戳）", example = "1797166558")
-    val registeredAt: Long,
 )
 
 /**
@@ -162,64 +113,6 @@ class DeviceController(
             EnrollmentTokenResponse(
                 token = issued.token,
                 expiresAt = issued.expiresAt,
-            ),
-        )
-    }
-
-    /**
-     * `talon` 凭一次性注册码、Ed25519 公钥（同时作为设备唯一标识）与 X25519 加密公钥完成注册。
-     *
-     * @param request 设备注册请求体
-     * @return 注册成功返回设备信息（HTTP 201），失败返回对应错误响应
-     */
-    @Operation(
-        summary = "设备注册接入",
-        description = "公开端点；talon 需在请求头携带 X-Talon-Timestamp（Unix 秒），并提交一次性注册码、Ed25519 公钥与 X25519 加密公钥完成注册。",
-        parameters = [
-            Parameter(
-                name = TalonRequestVerifier.TIMESTAMP_HEADER,
-                `in` = ParameterIn.HEADER,
-                description = "talon 请求时间戳（Unix 秒级时间戳）",
-                required = true,
-                example = "1797166558",
-            ),
-        ],
-    )
-    @PostMapping("/register")
-    fun registerDevice(
-        @RequestBody request: RegisterDeviceRequest,
-    ): ApiResponse<RegisterDeviceResponse> {
-        val deviceName = request.name.trim()
-        val normalizedKey = deviceRegistry.normalizeEd25519PublicKey(request.publicKey)
-        val normalizedEncKey = deviceRegistry.normalizeX25519PublicKey(request.encPublicKey)
-        if (request.enrollmentToken.isBlank() || deviceName.isEmpty() || normalizedKey == null ||
-            normalizedEncKey == null
-        ) {
-            return responseFactory.error(DeviceErrorCode.INVALID_DEVICE_REQUEST)
-        }
-
-        // 先检查公钥冲突，避免因重复注册白白消耗一次性注册码
-        if (deviceRegistry.findByPublicKey(normalizedKey) != null) {
-            return responseFactory.error(DeviceErrorCode.DEVICE_ALREADY_EXISTS)
-        }
-
-        if (!enrollmentTokenManager.consume(request.enrollmentToken)) {
-            return responseFactory.error(DeviceErrorCode.INVALID_ENROLLMENT_TOKEN)
-        }
-
-        val registered =
-            deviceRegistry.registerIfAbsent(
-                normalizedPublicKey = normalizedKey,
-                normalizedEncPublicKey = normalizedEncKey,
-                name = deviceName,
-            ) ?: return responseFactory.error(DeviceErrorCode.DEVICE_ALREADY_EXISTS)
-
-        return responseFactory.created(
-            RegisterDeviceResponse(
-                publicKey = registered.publicKey,
-                encPublicKey = registered.encPublicKey,
-                name = registered.name,
-                registeredAt = registered.registeredAt,
             ),
         )
     }

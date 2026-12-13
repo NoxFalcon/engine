@@ -29,7 +29,7 @@ class AuthFilter(
     private val localeResolver: LocaleResolver,
 ) : OncePerRequestFilter() {
     /**
-     * 跳过非 `/api/` 路径、CORS 预检请求、公开端点以及非生产环境 OpenAPI 文档端点。
+     * 跳过非 `/api/` 路径、CORS 预检请求、`/api/v1/talon/` 设备通道、登录接口以及非生产环境 OpenAPI 文档端点。
      *
      * @param request 当前 HTTP 请求
      * @return 不需要鉴权返回 `true`
@@ -42,7 +42,7 @@ class AuthFilter(
         if (!uri.startsWith(API_PREFIX)) {
             return true
         }
-        if (uri == LOGIN_PATH || uri == DEVICE_REGISTER_PATH) {
+        if (uri == LOGIN_PATH || uri.startsWith(TALON_PREFIX)) {
             return true
         }
         // 非生产环境放行 OpenAPI 文档端点，生产环境必须携带令牌访问
@@ -93,7 +93,7 @@ class AuthFilter(
         private const val BEARER_PREFIX = "Bearer "
         private const val API_PREFIX = "/api/"
         private const val LOGIN_PATH = "/api/v1/auth/login"
-        private const val DEVICE_REGISTER_PATH = "/api/v1/devices/register"
+        private const val TALON_PREFIX = "/api/v1/talon/"
         private const val OPENAPI_PATH = "/api/openapi.json"
 
         /**

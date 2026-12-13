@@ -34,7 +34,7 @@ class TalonRequestFilter(
     private val localeResolver: LocaleResolver,
 ) : OncePerRequestFilter() {
     /**
-     * 仅拦截 `talon` 设备接口路径，跳过预检请求与管理员签发接口 `/api/v1/devices/tokens`。
+     * 仅拦截 `/api/v1/talon/` 下的 `talon` 设备接口路径，跳过预检请求。
      *
      * @param request 当前 HTTP 请求
      * @return 不需要校验返回 `true`
@@ -43,8 +43,7 @@ class TalonRequestFilter(
         if (HttpMethod.OPTIONS.matches(request.method)) {
             return true
         }
-        val uri = request.requestURI
-        return !uri.startsWith(DEVICES_PREFIX) || uri == TOKENS_PATH
+        return !request.requestURI.startsWith(TALON_PREFIX)
     }
 
     /**
@@ -142,9 +141,8 @@ class TalonRequestFilter(
     }
 
     companion object {
-        private const val DEVICES_PREFIX = "/api/v1/devices/"
-        private const val REGISTER_PATH = "/api/v1/devices/register"
-        private const val TOKENS_PATH = "/api/v1/devices/tokens"
+        private const val TALON_PREFIX = "/api/v1/talon/"
+        private const val REGISTER_PATH = "/api/v1/talon/register"
         const val MAX_CACHED_BODY_BYTES = 1024 * 1024
 
         /**

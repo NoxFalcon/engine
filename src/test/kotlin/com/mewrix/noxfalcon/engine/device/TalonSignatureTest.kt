@@ -41,7 +41,7 @@ class TalonSignatureTest {
 
         val timestamp = Instant.now().epochSecond.toString()
         val body = """{"status":"ONLINE"}""".toByteArray()
-        val payload = verifier.buildSigningPayload("POST", "/api/v1/devices/heartbeat", timestamp, body)
+        val payload = verifier.buildSigningPayload("POST", "/api/v1/talon/heartbeat", timestamp, body)
         val signature =
             Signature
                 .getInstance("Ed25519")
@@ -56,7 +56,7 @@ class TalonSignatureTest {
             verifier.verifySignature(
                 rawPublicKey = spkiPublicKey,
                 method = "POST",
-                path = "/api/v1/devices/heartbeat",
+                path = "/api/v1/talon/heartbeat",
                 rawTimestamp = timestamp,
                 bodyBytes = body,
                 rawSignature = signatureB64,
@@ -69,7 +69,7 @@ class TalonSignatureTest {
             verifier.verifySignature(
                 rawPublicKey = spkiPublicKey,
                 method = "POST",
-                path = "/api/v1/devices/heartbeat",
+                path = "/api/v1/talon/heartbeat",
                 rawTimestamp = timestamp,
                 bodyBytes = body,
                 rawSignature = signatureB64,
@@ -79,7 +79,7 @@ class TalonSignatureTest {
             verifier.verifySignature(
                 rawPublicKey = rawPublicKey,
                 method = "POST",
-                path = "/api/v1/devices/heartbeat",
+                path = "/api/v1/talon/heartbeat",
                 rawTimestamp = timestamp,
                 bodyBytes = body,
                 rawSignature = signatureB64,
@@ -91,7 +91,7 @@ class TalonSignatureTest {
             verifier.verifySignature(
                 rawPublicKey = spkiPublicKey,
                 method = "POST",
-                path = "/api/v1/devices/heartbeat",
+                path = "/api/v1/talon/heartbeat",
                 rawTimestamp = timestamp,
                 bodyBytes = """{"status":"OFFLINE"}""".toByteArray(),
                 rawSignature = signatureB64,
@@ -101,7 +101,7 @@ class TalonSignatureTest {
             verifier.verifySignature(
                 rawPublicKey = spkiPublicKey,
                 method = "GET",
-                path = "/api/v1/devices/heartbeat",
+                path = "/api/v1/talon/heartbeat",
                 rawTimestamp = timestamp,
                 bodyBytes = body,
                 rawSignature = signatureB64,

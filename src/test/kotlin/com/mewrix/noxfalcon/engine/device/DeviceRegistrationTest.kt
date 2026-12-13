@@ -50,7 +50,7 @@ class DeviceRegistrationTest {
         val spkiEncPublicKey = Base64.getUrlEncoder().withoutPadding().encodeToString(encKeyPair.public.encoded)
         val otherKeyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
         val otherPublicKey = Base64.getUrlEncoder().withoutPadding().encodeToString(otherKeyPair.public.encoded)
-        val registerUri = URI.create("http://localhost:$port/api/v1/devices/register")
+        val registerUri = URI.create("http://localhost:$port/api/v1/talon/register")
         val nowTimestamp = Instant.now().epochSecond.toString()
 
         // 缺少或过期的时间戳返回 401 且不消耗一次性注册码
