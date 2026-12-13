@@ -58,6 +58,24 @@ data class ApiResponse<out T>(
         ): ApiResponse<T> = ApiResponse(code = SUCCESS_CODE, message = message, data = data)
 
         /**
+         * 构建资源创建成功的响应（HTTP 201 Created）。
+         *
+         * @param data 已创建的资源数据
+         * @param message 成功提示信息
+         * @return 统一成功响应
+         */
+        fun <T> created(
+            data: T,
+            message: String = "ok",
+        ): ApiResponse<T> =
+            ApiResponse(
+                code = SUCCESS_CODE,
+                message = message,
+                data = data,
+                httpStatus = HttpStatus.CREATED,
+            )
+
+        /**
          * 基于错误码契约与本地化消息构建失败响应，并保留对应的 HTTP 状态码。
          *
          * @param errorCode 模块错误码
@@ -115,6 +133,18 @@ class ApiResponseFactory(
         data: T,
         vararg args: Any,
     ): ApiResponse<T> = ApiResponse.ok(data, i18n.getMessage(CommonErrorCode.OK, *args))
+
+    /**
+     * 构建资源创建成功的响应（HTTP 201 Created），自动解析 `CommonErrorCode.OK` 对应文案。
+     *
+     * @param data 已创建的资源数据
+     * @param args 消息占位符参数
+     * @return 统一成功响应
+     */
+    fun <T> created(
+        data: T,
+        vararg args: Any,
+    ): ApiResponse<T> = ApiResponse.created(data, i18n.getMessage(CommonErrorCode.OK, *args))
 
     /**
      * 基于错误码构建失败响应，自动按请求语言解析提示消息并填充占位符参数。
