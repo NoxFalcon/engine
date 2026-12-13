@@ -4,6 +4,7 @@ import com.mewrix.noxfalcon.engine.EngineHome
 import com.mewrix.noxfalcon.engine.EngineHomeConfiguration
 import com.mewrix.noxfalcon.engine.account.AdminAccountInitializer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -61,6 +62,7 @@ class AuthControllerTest {
         assertEquals(401, wrongRes.statusCode())
         assertTrue(wrongRes.body().contains("INVALID_CREDENTIALS"))
         assertTrue(wrongRes.body().contains("用户名或密码错误"))
+        assertFalse(wrongRes.body().contains("httpStatus"))
 
         // 使用主目录 secrets 下的初始密码登录成功
         val secretFile =

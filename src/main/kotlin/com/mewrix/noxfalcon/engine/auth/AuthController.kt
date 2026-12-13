@@ -7,7 +7,6 @@ import com.mewrix.noxfalcon.engine.web.ApiResponse
 import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
-import org.springframework.http.ResponseEntity
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -76,27 +75,19 @@ class AuthController(
     @PostMapping("/login")
     fun login(
         @RequestBody request: LoginRequest,
-    ): ResponseEntity<ApiResponse<*>> {
+    ): ApiResponse<LoginResponse> {
         val username = request.username.trim()
         if (username.isEmpty() || request.password.isEmpty()) {
-            val error = AuthErrorCode.BLANK_CREDENTIALS
-            return ResponseEntity
-                .status(error.httpStatus)
-                .body(responseFactory.error(error))
+            return responseFactory.error(AuthErrorCode.BLANK_CREDENTIALS)
         }
 
         val storedHash = accountMapper.findPasswordHashByUsername(username)
         if (storedHash == null || !passwordEncoder.matches(request.password, storedHash)) {
-            val error = AuthErrorCode.INVALID_CREDENTIALS
-            return ResponseEntity
-                .status(error.httpStatus)
-                .body(responseFactory.error(error))
+            return responseFactory.error(AuthErrorCode.INVALID_CREDENTIALS)
         }
 
         val issued = sessionManager.createSession()
-        return ResponseEntity.ok(
-            responseFactory.ok(LoginResponse(token = issued.token, expiresAt = issued.expiresAt)),
-        )
+        return responseFactory.ok(LoginResponse(token = issued.token, expiresAt = issued.expiresAt))
     }
 
     /**
@@ -108,8 +99,8 @@ class AuthController(
     @PostMapping("/logout")
     fun logout(
         @RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?,
-    ): ResponseEntity<ApiResponse<Unit>> {
+    ): ApiResponse<Unit> {
         AuthInterceptor.extractBearerToken(authorization)?.let(sessionManager::revoke)
-        return ResponseEntity.ok(responseFactory.ok())
+        return responseFactory.ok()
     }
 }

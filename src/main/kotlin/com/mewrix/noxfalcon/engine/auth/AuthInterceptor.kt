@@ -1,6 +1,7 @@
 package com.mewrix.noxfalcon.engine.auth
 
 import com.mewrix.noxfalcon.engine.session.SessionManager
+import com.mewrix.noxfalcon.engine.web.ApiResponse
 import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
