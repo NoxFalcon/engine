@@ -1,7 +1,7 @@
 package com.mewrix.noxfalcon.engine.auth
 
+import com.mewrix.noxfalcon.engine.i18n.I18n
 import com.mewrix.noxfalcon.engine.session.SessionManager
-import com.mewrix.noxfalcon.engine.web.ApiErrorCode
 import com.mewrix.noxfalcon.engine.web.ApiResponse
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
@@ -22,6 +22,7 @@ import tools.jackson.databind.ObjectMapper
 class AuthInterceptor(
     private val sessionManager: SessionManager,
     private val objectMapper: ObjectMapper,
+    private val i18n: I18n,
 ) : HandlerInterceptor {
     /**
      * 校验请求携带的 Bearer 令牌，未认证请求直接返回 401。
@@ -51,26 +52,13 @@ class AuthInterceptor(
     }
 
     /**
-     * 从 `Authorization` 请求头提取 Bearer 令牌。
-     *
-     * @param header 原始 `Authorization` 请求头值
-     * @return 提取出的非空令牌，格式不合法时返回 `null`
-     */
-    private fun extractBearerToken(header: String?): String? {
-        if (header.isNullOrBlank() || !header.startsWith(BEARER_PREFIX, ignoreCase = true)) {
-            return null
-        }
-        return header.substring(BEARER_PREFIX.length).trim().takeIf { it.isNotEmpty() }
-    }
-
-    /**
      * 向客户端写入统一的 401 JSON 响应。
      *
      * @param response 当前 HTTP 响应
      */
     private fun writeUnauthorized(response: HttpServletResponse) {
-        val errorCode = ApiErrorCode.UNAUTHORIZED
-        val body = ApiResponse.error(errorCode)
+        val errorCode = AuthErrorCode.UNAUTHORIZED
+        val body = ApiResponse.error(errorCode, i18n.getMessage(errorCode))
         response.status = errorCode.httpStatus.value()
         response.contentType = MediaType.APPLICATION_JSON_VALUE
         response.characterEncoding = Charsets.UTF_8.name()
@@ -79,6 +67,19 @@ class AuthInterceptor(
 
     companion object {
         private const val BEARER_PREFIX = "Bearer "
+
+        /**
+         * 从 `Authorization` 请求头提取 Bearer 令牌。
+         *
+         * @param header 原始 `Authorization` 请求头值
+         * @return 提取出的非空令牌，格式不合法时返回 `null`
+         */
+        fun extractBearerToken(header: String?): String? {
+            if (header.isNullOrBlank() || !header.startsWith(BEARER_PREFIX, ignoreCase = true)) {
+                return null
+            }
+            return header.substring(BEARER_PREFIX.length).trim().takeIf { it.isNotEmpty() }
+        }
     }
 }
 
@@ -98,5 +99,6 @@ class AuthWebMvcConfiguration(
         registry
             .addInterceptor(authInterceptor)
             .addPathPatterns("/api/**")
+            .excludePathPatterns("/api/v1/auth/login")
     }
 }

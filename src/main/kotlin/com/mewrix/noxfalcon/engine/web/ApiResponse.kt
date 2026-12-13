@@ -38,16 +38,16 @@ data class ApiResponse<T>(
         ): ApiResponse<T> = ApiResponse(code = SUCCESS_CODE, message = message, data = data)
 
         /**
-         * 基于通用错误码枚举构建失败响应。
+         * 基于错误码契约与本地化消息构建失败响应。
          *
-         * @param errorCode 通用错误码枚举
-         * @param message 错误描述，默认使用枚举预设文案
+         * @param errorCode 模块错误码
+         * @param message 本地化错误描述
          * @return 统一失败响应
          */
         fun error(
             errorCode: ApiErrorCode,
-            message: String = errorCode.defaultMessage,
-        ): ApiResponse<Unit> = error(errorCode.name, message)
+            message: String,
+        ): ApiResponse<Unit> = error(errorCode.code, message)
 
         /**
          * 构建失败响应。

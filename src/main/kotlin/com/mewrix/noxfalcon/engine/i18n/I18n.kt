@@ -1,5 +1,6 @@
 package com.mewrix.noxfalcon.engine.i18n
 
+import com.mewrix.noxfalcon.engine.web.ApiErrorCode
 import org.springframework.context.MessageSource
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -44,4 +45,16 @@ class I18n(
         tag: String,
         vararg args: Any,
     ): String = messageSource.getMessage(tag, args, tag, LocaleContextHolder.getLocale()) ?: tag
+
+    /**
+     * 根据错误码接口定义的标签解析本地化错误描述。
+     *
+     * @param errorCode 错误码实例
+     * @param args 占位符参数
+     * @return 本地化后的错误描述
+     */
+    fun getMessage(
+        errorCode: ApiErrorCode,
+        vararg args: Any,
+    ): String = getMessage(errorCode.tag, *args)
 }
