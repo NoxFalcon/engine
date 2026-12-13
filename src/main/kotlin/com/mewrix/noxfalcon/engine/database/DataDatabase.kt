@@ -2,6 +2,10 @@ package com.mewrix.noxfalcon.engine.database
 
 import com.mewrix.noxfalcon.engine.EngineHome
 import com.zaxxer.hikari.HikariDataSource
+import org.apache.ibatis.session.SqlSessionFactory
+import org.flywaydb.core.Flyway
+import org.mybatis.spring.SqlSessionFactoryBean
+import org.mybatis.spring.annotation.MapperScan
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.context.properties.ConfigurationProperties
@@ -9,19 +13,26 @@ import org.springframework.boot.jdbc.DataSourceBuilder
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.DependsOn
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Component
+import java.nio.file.Files
 import javax.sql.DataSource
+import org.apache.ibatis.session.Configuration as MyBatisConfiguration
 
 /**
- * 业务数据库配置，结合 `application.yaml` 与引擎主目录初始化空的 `data.db`。
+ * 业务数据库配置，结合 `application.yaml` 与引擎主目录初始化 `data/data.db` 并绑定 MyBatis。
  */
 @Configuration
+@MapperScan(
+    basePackages = ["com.mewrix.noxfalcon.engine.account"],
+    sqlSessionFactoryRef = DataDatabase.SQL_SESSION_FACTORY_BEAN,
+)
 class DataDatabaseConfiguration {
     private val log = LoggerFactory.getLogger(javaClass)
 
     /**
-     * 基于主目录构建指向 `data.db` 的 Hikari 数据源，并绑定 `spring.datasource.data.hikari` 参数。
+     * 基于主目录构建指向 `data/data.db` 的 Hikari 数据源，并绑定 `spring.datasource.data.hikari` 参数。
      *
      * @param engineHome 已校验的引擎主目录
      * @param properties Spring 数据源基础配置
@@ -33,7 +44,9 @@ class DataDatabaseConfiguration {
         engineHome: EngineHome,
         properties: DataSourceProperties,
     ): HikariDataSource {
-        val dbPath = engineHome.resolve(DataDatabase.DB_FILE_NAME)
+        val dbPath = engineHome.resolve(DataDatabase.DB_RELATIVE_PATH)
+        // 确保 data 子目录存在，避免 SQLite 建库失败并隔离 shm/wal 文件
+        Files.createDirectories(dbPath.parent)
         log.info("Using data database: {}", dbPath)
         return DataSourceBuilder
             .create()
@@ -42,18 +55,47 @@ class DataDatabaseConfiguration {
             .url("jdbc:sqlite:$dbPath")
             .build()
     }
+
+    /**
+     * 为 `data.db` 构建独立的 MyBatis `SqlSessionFactory`。
+     *
+     * @param dataSource `data.db` 数据源
+     * @return MyBatis 会话工厂
+     */
+    @Bean(name = [DataDatabase.SQL_SESSION_FACTORY_BEAN])
+    fun dataSqlSessionFactory(
+        @Qualifier(DataDatabase.DATA_SOURCE_BEAN) dataSource: DataSource,
+    ): SqlSessionFactory {
+        val configuration =
+            MyBatisConfiguration().apply {
+                isMapUnderscoreToCamelCase = true
+            }
+        return requireNotNull(
+            SqlSessionFactoryBean()
+                .apply {
+                    setDataSource(dataSource)
+                    setConfiguration(configuration)
+                }.`object`,
+        )
+    }
 }
 
 /**
- * 业务数据库访问入口，启动时触发建库并对外提供 `data.db` 的 JDBC 模板。
+ * 业务数据库访问入口，在 `engine.db` 完成初始化与迁移后执行 `data.db` 迁移。
  */
 @Component
+@DependsOn("dataSource", "flywayInitializer")
 class DataDatabase(
     @Qualifier(DATA_SOURCE_BEAN) private val dataSource: DataSource,
 ) {
     init {
-        // 启动时建立一次连接，确保主目录下生成空的 data.db 文件
-        dataSource.connection.use { }
+        // 不把 data.db 的 Flyway 注册为 Spring Bean，避免覆盖主库 engine.db 的 Flyway 自动配置
+        Flyway
+            .configure()
+            .dataSource(dataSource)
+            .locations("classpath:db/data")
+            .load()
+            .migrate()
     }
 
     /**
@@ -64,7 +106,8 @@ class DataDatabase(
     fun jdbcTemplate(): JdbcTemplate = JdbcTemplate(dataSource)
 
     companion object {
-        const val DB_FILE_NAME = "data.db"
+        const val DB_RELATIVE_PATH = "data/data.db"
         const val DATA_SOURCE_BEAN = "dataDataSource"
+        const val SQL_SESSION_FACTORY_BEAN = "dataSqlSessionFactory"
     }
 }
