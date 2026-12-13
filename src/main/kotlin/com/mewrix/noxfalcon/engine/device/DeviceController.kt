@@ -28,6 +28,8 @@ enum class DeviceErrorCode(
 ) : ApiErrorCode {
     INVALID_DEVICE_REQUEST(HttpStatus.BAD_REQUEST, "device.invalid_request"),
     INVALID_TIMESTAMP(HttpStatus.UNAUTHORIZED, "device.invalid_timestamp"),
+    INVALID_SIGNATURE(HttpStatus.UNAUTHORIZED, "device.invalid_signature"),
+    PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "device.payload_too_large"),
     INVALID_ENROLLMENT_TOKEN(HttpStatus.UNAUTHORIZED, "device.invalid_enrollment_token"),
     DEVICE_ALREADY_EXISTS(HttpStatus.CONFLICT, "device.already_exists"),
     ;
@@ -55,8 +57,8 @@ data class EnrollmentTokenResponse(
  *
  * @property enrollmentToken Console 签发的一次性注册码
  * @property name 设备名称
- * @property publicKey Base64 编码的 Ed25519 公钥（设备唯一标识与请求验签）
- * @property encPublicKey Base64 编码的 X25519 公钥（用于服务端向设备单向加密）
+ * @property publicKey Base64URL（无填充）编码的 Ed25519 公钥（设备唯一标识与请求验签）
+ * @property encPublicKey Base64URL（无填充）编码的 X25519 公钥（用于服务端向设备单向加密）
  */
 @Schema(description = "设备注册请求体")
 data class RegisterDeviceRequest(
@@ -64,9 +66,15 @@ data class RegisterDeviceRequest(
     val enrollmentToken: String = "",
     @field:Schema(description = "设备显示名称", example = "workstation-01", requiredMode = Schema.RequiredMode.REQUIRED)
     val name: String = "",
-    @field:Schema(description = "Base64 编码的 Ed25519 公钥（作为设备唯一标识与签名验签）", requiredMode = Schema.RequiredMode.REQUIRED)
+    @field:Schema(
+        description = "Base64URL（无填充）编码的 Ed25519 公钥（作为设备唯一标识与签名验签）",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
     val publicKey: String = "",
-    @field:Schema(description = "Base64 编码的 X25519 公钥（用于服务端向设备单向加密）", requiredMode = Schema.RequiredMode.REQUIRED)
+    @field:Schema(
+        description = "Base64URL（无填充）编码的 X25519 公钥（用于服务端向设备单向加密）",
+        requiredMode = Schema.RequiredMode.REQUIRED,
+    )
     val encPublicKey: String = "",
 )
 
@@ -80,9 +88,9 @@ data class RegisterDeviceRequest(
  */
 @Schema(description = "设备注册成功响应数据")
 data class RegisterDeviceResponse(
-    @field:Schema(description = "规范化后的 Base64 Ed25519 公钥（设备唯一标识）")
+    @field:Schema(description = "规范化后的 Base64URL（无填充）Ed25519 公钥（设备唯一标识）")
     val publicKey: String,
-    @field:Schema(description = "规范化后的 Base64 X25519 公钥")
+    @field:Schema(description = "规范化后的 Base64URL（无填充）X25519 公钥")
     val encPublicKey: String,
     @field:Schema(description = "设备显示名称")
     val name: String,
