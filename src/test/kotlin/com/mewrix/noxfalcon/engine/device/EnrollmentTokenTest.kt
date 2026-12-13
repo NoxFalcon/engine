@@ -21,6 +21,7 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -34,12 +35,22 @@ class EnrollmentTokenTest {
     @Autowired
     lateinit var enrollmentTokenManager: EnrollmentTokenManager
 
+    @Autowired
+    lateinit var tokenMapper: DeviceEnrollmentTokenMapper
+
     private val client = HttpClient.newHttpClient()
 
     @Test
-    fun `enrollment token manager issues one-time tokens and rejects expired ones`() {
+    fun `enrollment token manager issues one-time tokens and cleans up expired ones`() {
         val issued = enrollmentTokenManager.issue(ttlSeconds = 60)
         assertTrue(issued.token.isNotBlank())
+
+        // 写入一条已过期记录，定时清理应仅移除过期记录而不影响有效注册码
+        val past = Instant.now().epochSecond - 10
+        tokenMapper.insert(tokenHash = "expired-token-hash", expiresAt = past, createdAt = past - 60)
+        enrollmentTokenManager.cleanupExpiredTokens()
+        assertEquals(0, tokenMapper.deleteExpired(Instant.now().epochSecond))
+
         assertTrue(enrollmentTokenManager.consume(issued.token))
         // 同一注册码禁止重复消费
         assertFalse(enrollmentTokenManager.consume(issued.token))

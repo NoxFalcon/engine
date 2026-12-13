@@ -1,5 +1,7 @@
 package com.mewrix.noxfalcon.engine.device
 
+import org.slf4j.LoggerFactory
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -26,6 +28,7 @@ data class IssuedEnrollmentToken(
 class EnrollmentTokenManager(
     private val tokenMapper: DeviceEnrollmentTokenMapper,
 ) {
+    private val log = LoggerFactory.getLogger(javaClass)
     private val random = SecureRandom()
 
     /**
@@ -67,6 +70,17 @@ class EnrollmentTokenManager(
     }
 
     /**
+     * 定时清理已过期的设备注册码（已消费的注册码会在兑换时原子删除）。
+     */
+    @Scheduled(fixedDelay = CLEANUP_INTERVAL_MS)
+    fun cleanupExpiredTokens() {
+        val deleted = tokenMapper.deleteExpired(Instant.now().epochSecond)
+        if (deleted > 0) {
+            log.info("Cleaned up {} expired device enrollment tokens", deleted)
+        }
+    }
+
+    /**
      * 生成 32 字节 URL 安全的随机注册码。
      *
      * @return Base64URL 编码注册码
@@ -94,5 +108,6 @@ class EnrollmentTokenManager(
     companion object {
         private const val TOKEN_BYTES = 32
         const val DEFAULT_TTL_SECONDS = 600L
+        private const val CLEANUP_INTERVAL_MS = 300_000L
     }
 }
