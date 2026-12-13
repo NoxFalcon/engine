@@ -1,6 +1,9 @@
 spring:
   application:
     name: engine
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.webmvc.autoconfigure.error.ErrorMvcAutoConfiguration
   datasource:
     driver-class-name: org.sqlite.JDBC
     hikari:
