@@ -1,6 +1,6 @@
 package com.mewrix.noxfalcon.engine.account
 
-import com.mewrix.noxfalcon.engine.EngineHome
+import com.mewrix.noxfalcon.engine.AppContext
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -34,7 +34,7 @@ class AccountSecurityConfiguration {
 @Component
 @DependsOn("dataDatabase")
 class AdminAccountInitializer(
-    private val engineHome: EngineHome,
+    private val appContext: AppContext,
     private val accountMapper: AccountMapper,
     private val passwordEncoder: PasswordEncoder,
 ) {
@@ -86,7 +86,7 @@ class AdminAccountInitializer(
      * @return 保存密码的文件绝对路径
      */
     private fun writeSecretFile(password: String): Path {
-        val secretsDir = engineHome.resolve(SECRETS_DIR)
+        val secretsDir = appContext.home.resolve(SECRETS_DIR)
         Files.createDirectories(secretsDir)
 
         val secretFile = secretsDir.resolve(ADMIN_SECRET_FILE)

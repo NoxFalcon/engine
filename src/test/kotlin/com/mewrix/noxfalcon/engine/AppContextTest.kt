@@ -10,7 +10,7 @@ import org.springframework.mock.env.MockEnvironment
 import java.nio.file.Files
 import java.nio.file.Path
 
-class EngineHomeTest {
+class AppContextTest {
     @TempDir
     lateinit var tempDir: Path
 
@@ -18,7 +18,7 @@ class EngineHomeTest {
     fun `fails fast when home directory is missing`() {
         val ex =
             assertThrows(IllegalStateException::class.java) {
-                EngineHomeConfiguration.resolveEngineHome(
+                AppContextConfiguration.resolveHome(
                     DefaultApplicationArguments(),
                     MockEnvironment(),
                 )
@@ -30,7 +30,7 @@ class EngineHomeTest {
     fun `creates and normalizes directory from startup arg`() {
         val target = tempDir.resolve("nested/noxfalcon")
         val resolved =
-            EngineHomeConfiguration.resolveEngineHome(
+            AppContextConfiguration.resolveHome(
                 DefaultApplicationArguments("--home=$target"),
                 MockEnvironment(),
             )
@@ -42,10 +42,10 @@ class EngineHomeTest {
     @Test
     fun `falls back to env var when startup arg is absent`() {
         val target = tempDir.resolve("from-env")
-        val env = MockEnvironment().withProperty(EngineHomeConfiguration.HOME_ENV, target.toString())
+        val env = MockEnvironment().withProperty(AppContextConfiguration.HOME_ENV, target.toString())
 
         val resolved =
-            EngineHomeConfiguration.resolveEngineHome(
+            AppContextConfiguration.resolveHome(
                 DefaultApplicationArguments(),
                 env,
             )
@@ -57,10 +57,10 @@ class EngineHomeTest {
     fun `startup arg takes precedence over env var`() {
         val argDir = tempDir.resolve("arg")
         val envDir = tempDir.resolve("env")
-        val env = MockEnvironment().withProperty(EngineHomeConfiguration.HOME_ENV, envDir.toString())
+        val env = MockEnvironment().withProperty(AppContextConfiguration.HOME_ENV, envDir.toString())
 
         val resolved =
-            EngineHomeConfiguration.resolveEngineHome(
+            AppContextConfiguration.resolveHome(
                 DefaultApplicationArguments("--home=$argDir"),
                 env,
             )
@@ -74,11 +74,29 @@ class EngineHomeTest {
 
         val ex =
             assertThrows(IllegalStateException::class.java) {
-                EngineHomeConfiguration.resolveEngineHome(
+                AppContextConfiguration.resolveHome(
                     DefaultApplicationArguments("--home=$file"),
                     MockEnvironment(),
                 )
             }
         assertTrue(ex.message!!.contains("not a directory"))
+    }
+
+    @Test
+    fun `resolves runtime env with startup arg precedence and dev fallback`() {
+        assertEquals(
+            AppEnv.DEV,
+            AppContextConfiguration.resolveEnv(DefaultApplicationArguments(), MockEnvironment()),
+        )
+
+        val prodEnv = MockEnvironment().withProperty(AppContextConfiguration.ENV_VAR, "prod")
+        assertEquals(
+            AppEnv.PROD,
+            AppContextConfiguration.resolveEnv(DefaultApplicationArguments(), prodEnv),
+        )
+        assertEquals(
+            AppEnv.DEV,
+            AppContextConfiguration.resolveEnv(DefaultApplicationArguments("--env=dev"), prodEnv),
+        )
     }
 }

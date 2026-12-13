@@ -1,7 +1,7 @@
 package com.mewrix.noxfalcon.engine.account
 
-import com.mewrix.noxfalcon.engine.EngineHome
-import com.mewrix.noxfalcon.engine.EngineHomeConfiguration
+import com.mewrix.noxfalcon.engine.AppContext
+import com.mewrix.noxfalcon.engine.AppContextConfiguration
 import com.mewrix.noxfalcon.engine.database.DataDatabase
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -24,7 +24,7 @@ import java.nio.file.Path
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class AdminAccountTest {
     @Autowired
-    lateinit var engineHome: EngineHome
+    lateinit var appContext: AppContext
 
     @Autowired
     lateinit var accountMapper: AccountMapper
@@ -41,7 +41,7 @@ class AdminAccountTest {
     @Test
     fun `creates admin account with random password saved under secrets`() {
         val secretFile =
-            engineHome
+            appContext.home
                 .resolve(AdminAccountInitializer.SECRETS_DIR)
                 .resolve(AdminAccountInitializer.ADMIN_SECRET_FILE)
         assertTrue(Files.isRegularFile(secretFile))
@@ -82,7 +82,7 @@ class AdminAccountTest {
         @JvmStatic
         @DynamicPropertySource
         fun registerHome(registry: DynamicPropertyRegistry) {
-            registry.add(EngineHomeConfiguration.HOME_ENV) { tempHomeDir.toString() }
+            registry.add(AppContextConfiguration.HOME_ENV) { tempHomeDir.toString() }
         }
     }
 }

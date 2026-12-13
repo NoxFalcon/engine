@@ -1,6 +1,6 @@
 package com.mewrix.noxfalcon.engine.database
 
-import com.mewrix.noxfalcon.engine.EngineHome
+import com.mewrix.noxfalcon.engine.AppContext
 import com.zaxxer.hikari.HikariDataSource
 import org.apache.ibatis.session.SqlSessionFactory
 import org.flywaydb.core.Flyway
@@ -37,17 +37,17 @@ class DataDatabaseConfiguration {
     /**
      * 基于主目录构建指向 `data/data.db` 的 Hikari 数据源，并绑定 `spring.datasource.data.hikari` 参数。
      *
-     * @param engineHome 已校验的引擎主目录
+     * @param appContext 应用运行时上下文
      * @param properties Spring 数据源基础配置
      * @return `data.db` 的 Hikari 数据源
      */
     @Bean(name = [DataDatabase.DATA_SOURCE_BEAN], destroyMethod = "close")
     @ConfigurationProperties("spring.datasource.data.hikari")
     fun dataDataSource(
-        engineHome: EngineHome,
+        appContext: AppContext,
         properties: DataSourceProperties,
     ): HikariDataSource {
-        val dbPath = engineHome.resolve(DataDatabase.DB_RELATIVE_PATH)
+        val dbPath = appContext.home.resolve(DataDatabase.DB_RELATIVE_PATH)
         // 确保 data 子目录存在，避免 SQLite 建库失败并隔离 shm/wal 文件
         Files.createDirectories(dbPath.parent)
         log.info("Using data database: {}", dbPath)

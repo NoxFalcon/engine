@@ -25,39 +25,83 @@ data class EngineHome(
     fun resolve(relative: String): Path = path.resolve(relative).normalize()
 }
 
+/**
+ * 应用运行环境枚举。
+ */
+enum class AppEnv {
+    DEV,
+    PROD,
+    ;
+
+    companion object {
+        /**
+         * 根据原始环境标识解析运行环境，未设置或非 `prod` 时默认视为 `DEV`。
+         *
+         * @param raw 原始环境字符串
+         * @return 解析后的运行环境枚举
+         */
+        fun parse(raw: String?): AppEnv = if (raw?.trim()?.equals("prod", ignoreCase = true) == true) PROD else DEV
+    }
+}
+
+/**
+ * 应用运行时上下文，统一承载主目录与运行环境信息，避免业务模块直接耦合框架环境 API。
+ *
+ * @property home 已校验的引擎主目录
+ * @property env 当前运行环境
+ */
+data class AppContext(
+    val home: EngineHome,
+    val env: AppEnv,
+) {
+    /**
+     * 判断当前是否处于生产环境。
+     *
+     * @return 生产环境返回 `true`
+     */
+    fun isProd(): Boolean = env == AppEnv.PROD
+}
+
+/**
+ * 应用上下文装配配置，统一初始化主目录与运行环境。
+ */
 @Configuration
-class EngineHomeConfiguration {
+class AppContextConfiguration {
     private val log = LoggerFactory.getLogger(javaClass)
 
     /**
-     * 注册引擎主目录 Bean，并在启动时输出当前生效路径。
+     * 构建并注册应用运行时上下文 Bean。
      *
      * @param args 应用启动参数
-     * @param env Spring 运行环境
-     * @return 已校验的引擎主目录
+     * @param env 运行环境属性源
+     * @return 应用运行时上下文
      */
     @Bean
-    fun engineHome(
+    fun appContext(
         args: ApplicationArguments,
         env: Environment,
-    ): EngineHome =
-        resolveEngineHome(args, env).also {
-            log.info("Using engine home directory: {}", it.path)
-        }
+    ): AppContext {
+        val home = resolveHome(args, env)
+        val appEnv = resolveEnv(args, env)
+        log.info("Using engine home directory: {} (env={})", home.path, appEnv)
+        return AppContext(home = home, env = appEnv)
+    }
 
     companion object {
         const val HOME_ARG = "home"
         const val HOME_ENV = "NOXFALCON_HOME"
+        const val ENV_ARG = "env"
+        const val ENV_VAR = "NOXFALCON_ENV"
 
         /**
          * 解析并校验启动主目录，优先读取 `--home` 参数，其次读取 `NOXFALCON_HOME` 环境变量。
          * 目录不存在时自动创建，路径非法或不可读写时快速失败。
          *
          * @param args 应用启动参数
-         * @param env Spring 运行环境
+         * @param env 运行环境属性源
          * @return 已校验的引擎主目录
          */
-        fun resolveEngineHome(
+        fun resolveHome(
             args: ApplicationArguments,
             env: Environment,
         ): EngineHome {
@@ -74,6 +118,23 @@ class EngineHomeConfiguration {
             ensureWritableDirectory(resolved)
 
             return EngineHome(resolved)
+        }
+
+        /**
+         * 解析运行环境，优先读取 `--env` 启动参数，其次读取 `NOXFALCON_ENV` 环境变量。
+         *
+         * @param args 应用启动参数
+         * @param env 运行环境属性源
+         * @return 解析后的运行环境枚举
+         */
+        fun resolveEnv(
+            args: ApplicationArguments,
+            env: Environment,
+        ): AppEnv {
+            val rawEnv =
+                args.getOptionValues(ENV_ARG)?.lastOrNull { it.isNotBlank() }
+                    ?: env.getProperty(ENV_VAR)
+            return AppEnv.parse(rawEnv)
         }
 
         /**

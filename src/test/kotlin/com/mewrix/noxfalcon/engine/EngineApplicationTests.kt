@@ -14,11 +14,11 @@ import java.nio.file.Path
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class EngineApplicationTests {
     @Autowired
-    lateinit var engineHome: EngineHome
+    lateinit var appContext: AppContext
 
     @Test
     fun contextLoads() {
-        assertEquals(tempHomeDir.toAbsolutePath().normalize(), engineHome.path)
+        assertEquals(tempHomeDir.toAbsolutePath().normalize(), appContext.home.path)
     }
 
     companion object {
@@ -29,7 +29,7 @@ class EngineApplicationTests {
         @JvmStatic
         @DynamicPropertySource
         fun registerHome(registry: DynamicPropertyRegistry) {
-            registry.add(EngineHomeConfiguration.HOME_ENV) { tempHomeDir.toString() }
+            registry.add(AppContextConfiguration.HOME_ENV) { tempHomeDir.toString() }
         }
     }
 }

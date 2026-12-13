@@ -1,7 +1,7 @@
 package com.mewrix.noxfalcon.engine.auth
 
-import com.mewrix.noxfalcon.engine.EngineHome
-import com.mewrix.noxfalcon.engine.EngineHomeConfiguration
+import com.mewrix.noxfalcon.engine.AppContext
+import com.mewrix.noxfalcon.engine.AppContextConfiguration
 import com.mewrix.noxfalcon.engine.account.AdminAccountInitializer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -30,7 +30,7 @@ class AuthControllerTest {
     var port: Int = 0
 
     @Autowired
-    lateinit var engineHome: EngineHome
+    lateinit var appContext: AppContext
 
     @Autowired
     lateinit var objectMapper: ObjectMapper
@@ -66,7 +66,7 @@ class AuthControllerTest {
 
         // 使用主目录 secrets 下的初始密码登录成功
         val secretFile =
-            engineHome
+            appContext.home
                 .resolve(AdminAccountInitializer.SECRETS_DIR)
                 .resolve(AdminAccountInitializer.ADMIN_SECRET_FILE)
         val initialPassword = Files.readString(secretFile)
@@ -228,7 +228,7 @@ class AuthControllerTest {
         @JvmStatic
         @DynamicPropertySource
         fun registerHome(registry: DynamicPropertyRegistry) {
-            registry.add(EngineHomeConfiguration.HOME_ENV) { tempHomeDir.toString() }
+            registry.add(AppContextConfiguration.HOME_ENV) { tempHomeDir.toString() }
         }
     }
 }

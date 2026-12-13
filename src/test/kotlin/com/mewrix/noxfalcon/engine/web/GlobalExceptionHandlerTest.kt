@@ -1,6 +1,6 @@
 package com.mewrix.noxfalcon.engine.web
 
-import com.mewrix.noxfalcon.engine.EngineHomeConfiguration
+import com.mewrix.noxfalcon.engine.AppContextConfiguration
 import com.mewrix.noxfalcon.engine.session.SessionManager
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -69,7 +69,7 @@ class GlobalExceptionHandlerTest {
         @JvmStatic
         @DynamicPropertySource
         fun registerHome(registry: DynamicPropertyRegistry) {
-            registry.add(EngineHomeConfiguration.HOME_ENV) { tempHomeDir.toString() }
+            registry.add(AppContextConfiguration.HOME_ENV) { tempHomeDir.toString() }
         }
     }
 }

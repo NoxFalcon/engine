@@ -1,6 +1,6 @@
 package com.mewrix.noxfalcon.engine.session
 
-import com.mewrix.noxfalcon.engine.EngineHomeConfiguration
+import com.mewrix.noxfalcon.engine.AppContextConfiguration
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -72,7 +72,7 @@ class SessionManagerTest {
         @JvmStatic
         @DynamicPropertySource
         fun registerHome(registry: DynamicPropertyRegistry) {
-            registry.add(EngineHomeConfiguration.HOME_ENV) { tempHomeDir.toString() }
+            registry.add(AppContextConfiguration.HOME_ENV) { tempHomeDir.toString() }
         }
     }
 }

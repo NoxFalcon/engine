@@ -1,6 +1,6 @@
 package com.mewrix.noxfalcon.engine.storage
 
-import com.mewrix.noxfalcon.engine.EngineHome
+import com.mewrix.noxfalcon.engine.AppContext
 import com.zaxxer.hikari.HikariDataSource
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.ConfigurationProperties
@@ -20,7 +20,7 @@ class SqliteConfiguration {
     /**
      * 基于主目录构建指向 `engine.db` 的 Hikari 数据源，并绑定 `spring.datasource.hikari` 参数。
      *
-     * @param engineHome 已校验的引擎主目录
+     * @param appContext 应用运行时上下文
      * @param properties Spring 数据源基础配置
      * @return SQLite Hikari 数据源
      */
@@ -28,10 +28,10 @@ class SqliteConfiguration {
     @Bean(destroyMethod = "close")
     @ConfigurationProperties("spring.datasource.hikari")
     fun dataSource(
-        engineHome: EngineHome,
+        appContext: AppContext,
         properties: DataSourceProperties,
     ): HikariDataSource {
-        val dbPath = engineHome.resolve(DB_FILE_NAME)
+        val dbPath = appContext.home.resolve(DB_FILE_NAME)
         log.info("Using SQLite database: {}", dbPath)
         return DataSourceBuilder
             .create()
