@@ -19,3 +19,7 @@ spring:
   flyway:
     locations: classpath:db/engine
     baseline-on-migrate: true
+  messages:
+    basename: i18n/messages
+    encoding: UTF-8
+    fallback-to-system-locale: false
