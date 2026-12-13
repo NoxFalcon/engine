@@ -82,6 +82,27 @@ class AuthControllerTest {
         val token = tree.get("data").get("token").asString()
         assertTrue(token.isNotBlank())
 
+        // 未携带令牌访问 /me 返回 401，携带有效令牌返回当前用户名 admin
+        val meUri = URI.create("http://localhost:$port/api/v1/auth/me")
+        val unauthMeRes =
+            client.send(
+                HttpRequest.newBuilder(meUri).GET().build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(401, unauthMeRes.statusCode())
+
+        val meRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(meUri)
+                    .header("Authorization", "Bearer $token")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, meRes.statusCode())
+        assertEquals("admin", objectMapper.readTree(meRes.body())["data"]["username"].asString())
+
         // 登出后令牌立即失效，再次请求返回 401
         val logoutRes =
             client.send(

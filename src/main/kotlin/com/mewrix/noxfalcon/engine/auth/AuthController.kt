@@ -14,6 +14,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.security.crypto.password.PasswordEncoder
+import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -89,6 +90,17 @@ data class UpdateCredentialsRequest(
 )
 
 /**
+ * 当前登录用户信息响应载荷。
+ *
+ * @property username 当前用户名
+ */
+@Schema(description = "当前登录用户信息响应数据")
+data class CurrentUserResponse(
+    @field:Schema(description = "当前登录用户名", example = "admin")
+    val username: String,
+)
+
+/**
  * 认证接口控制器，提供登录、登出与凭据修改能力。
  */
 @Tag(name = "Auth", description = "单用户认证、会话与凭据管理接口")
@@ -123,6 +135,24 @@ class AuthController(
 
         val issued = sessionManager.createSession()
         return responseFactory.ok(LoginResponse(token = issued.token, expiresAt = issued.expiresAt))
+    }
+
+    /**
+     * 获取当前已认证的唯一账户用户名。
+     *
+     * @return 当前用户信息响应
+     */
+    @Operation(
+        summary = "获取当前登录用户",
+        description = "校验当前请求的 Bearer 会话令牌并返回当前用户名，常用于前端刷新时校验登录态。",
+    )
+    @SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)
+    @GetMapping("/me")
+    fun me(): ApiResponse<CurrentUserResponse> {
+        val account =
+            accountMapper.findSingle()
+                ?: return responseFactory.error(AuthErrorCode.UNAUTHORIZED)
+        return responseFactory.ok(CurrentUserResponse(username = account.username))
     }
 
     /**
