@@ -31,17 +31,19 @@ class EnrollmentTokenTest {
     @Autowired
     lateinit var objectMapper: ObjectMapper
 
+    @Autowired
+    lateinit var enrollmentTokenManager: EnrollmentTokenManager
+
     private val client = HttpClient.newHttpClient()
 
     @Test
     fun `enrollment token manager issues one-time tokens and rejects expired ones`() {
-        val manager = EnrollmentTokenManager()
-        val issued = manager.issue(ttlSeconds = 60)
+        val issued = enrollmentTokenManager.issue(ttlSeconds = 60)
         assertTrue(issued.token.isNotBlank())
-        assertTrue(manager.consume(issued.token))
+        assertTrue(enrollmentTokenManager.consume(issued.token))
         // 同一注册码禁止重复消费
-        assertFalse(manager.consume(issued.token))
-        assertFalse(manager.consume(" "))
+        assertFalse(enrollmentTokenManager.consume(issued.token))
+        assertFalse(enrollmentTokenManager.consume(" "))
     }
 
     @Test

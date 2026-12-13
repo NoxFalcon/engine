@@ -7,7 +7,6 @@ import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
 import java.util.HexFormat
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 签发给 Console 的一次性设备注册码结果。
@@ -21,12 +20,13 @@ data class IssuedEnrollmentToken(
 )
 
 /**
- * 基于内存的短期一次性设备注册码管理器，仅在内存中保留注册码 SHA-256 摘要。
+ * 基于 `data.db` 的短期一次性设备注册码管理器，数据库仅保存注册码 SHA-256 摘要。
  */
 @Component
-class EnrollmentTokenManager {
+class EnrollmentTokenManager(
+    private val tokenMapper: DeviceEnrollmentTokenMapper,
+) {
     private val random = SecureRandom()
-    private val tokens = ConcurrentHashMap<String, Long>()
 
     /**
      * 签发一个短期有效的一次性设备注册码。
@@ -38,11 +38,15 @@ class EnrollmentTokenManager {
         require(ttlSeconds > 0) { "Enrollment token TTL must be positive" }
 
         val now = Instant.now().epochSecond
-        pruneExpired(now)
+        tokenMapper.deleteExpired(now)
 
         val rawToken = generateRawToken()
         val expiresAt = now + ttlSeconds
-        tokens[sha256Hex(rawToken)] = expiresAt
+        tokenMapper.insert(
+            tokenHash = sha256Hex(rawToken),
+            expiresAt = expiresAt,
+            createdAt = now,
+        )
         return IssuedEnrollmentToken(token = rawToken, expiresAt = expiresAt)
     }
 
@@ -58,18 +62,8 @@ class EnrollmentTokenManager {
         }
 
         val now = Instant.now().epochSecond
-        pruneExpired(now)
-        val expiresAt = tokens.remove(sha256Hex(rawToken)) ?: return false
-        return expiresAt > now
-    }
-
-    /**
-     * 清理已过期的注册码条目，避免长期积压。
-     *
-     * @param now 当前时间（Unix 秒）
-     */
-    private fun pruneExpired(now: Long) {
-        tokens.entries.removeIf { it.value <= now }
+        tokenMapper.deleteExpired(now)
+        return tokenMapper.consumeValid(sha256Hex(rawToken), now) > 0
     }
 
     /**
