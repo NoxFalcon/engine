@@ -42,5 +42,7 @@ sequenceDiagram
 | 接口 | 鉴权 / 校验 | 说明 |
 | --- | --- | --- |
 | `GET /api/v1/devices` | 管理员 Bearer | 按注册时间倒序返回已注册设备列表（仅返回 `id` 与 `name`） |
+| `GET /api/v1/devices/{id}` | 管理员 Bearer | 按设备唯一标识查询设备详情（`id`、`name`、`registeredAt`） |
+| `DELETE /api/v1/devices/{id}` | 管理员 Bearer | 按设备唯一标识移除已注册设备 |
 | `POST /api/v1/devices/tokens` | 管理员 Bearer | 签发短期有效的一次性设备注册码（`201 Created`） |
 | `POST /api/v1/talon/register` | `X-Talon-Timestamp` + 注册码 | `talon` 提交注册码、名称与 Ed25519/X25519 公钥完成注册（`201 Created`） |
