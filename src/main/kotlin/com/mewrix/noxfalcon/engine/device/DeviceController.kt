@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
+import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
@@ -99,6 +100,20 @@ data class RegisterDeviceResponse(
 )
 
 /**
+ * 管理员设备列表项响应载荷（仅保留前端展示与定位所需的最小字段）。
+ *
+ * @property id 设备唯一标识（规范化后的 Base64URL 无填充 Ed25519 公钥）
+ * @property name 设备名称
+ */
+@Schema(description = "已注册设备列表项")
+data class DeviceSummaryResponse(
+    @field:Schema(description = "设备唯一标识（规范化后的 Base64URL 无填充 Ed25519 公钥）")
+    val id: String,
+    @field:Schema(description = "设备显示名称")
+    val name: String,
+)
+
+/**
  * 设备接入与管理 REST 接口控制器。
  */
 @Tag(name = "Device", description = "设备注册与管理接口")
@@ -109,6 +124,27 @@ class DeviceController(
     private val deviceRegistry: DeviceRegistry,
     private val responseFactory: ApiResponseFactory,
 ) {
+    /**
+     * 查询全部已注册设备列表（按注册时间倒序）。
+     *
+     * @return 已注册设备列表响应
+     */
+    @Operation(
+        summary = "查询已注册设备列表",
+        description = "需要管理员 Bearer 令牌鉴权；按注册时间倒序返回全部已注册设备。",
+        security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
+    )
+    @GetMapping
+    fun listDevices(): ApiResponse<List<DeviceSummaryResponse>> =
+        responseFactory.ok(
+            deviceRegistry.listAll().map {
+                DeviceSummaryResponse(
+                    id = it.publicKey,
+                    name = it.name,
+                )
+            },
+        )
+
     /**
      * 为管理员签发一个一次性设备注册码，供 `talon` 在有效期内注册接入。
      *

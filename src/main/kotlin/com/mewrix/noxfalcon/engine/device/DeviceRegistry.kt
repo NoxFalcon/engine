@@ -73,6 +73,13 @@ class DeviceRegistry(
         deviceMapper.findByPublicKey(normalizedPublicKey)
 
     /**
+     * 查询全部已注册设备列表（按注册时间倒序）。
+     *
+     * @return 已注册设备列表
+     */
+    fun listAll(): List<RegisteredDevice> = deviceMapper.listAll()
+
+    /**
      * 校验并规范化 Base64URL（无填充）编码的 Ed25519 公钥（支持 32 字节原始公钥或 X.509 SPKI 格式）。
      *
      * @param rawPublicKey 客户端提交的公钥字符串

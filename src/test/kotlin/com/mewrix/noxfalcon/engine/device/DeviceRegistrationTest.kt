@@ -175,6 +175,34 @@ class DeviceRegistrationTest {
             )
         assertEquals(409, duplicateRes.statusCode())
         assertTrue(duplicateRes.body().contains("DEVICE_ALREADY_EXISTS"))
+
+        // 管理员查询设备列表：未鉴权返回 401，携带管理员令牌返回已注册设备
+        val devicesUri = URI.create("http://localhost:$port/api/v1/devices")
+        val unauthListRes =
+            client.send(
+                HttpRequest.newBuilder(devicesUri).GET().build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(401, unauthListRes.statusCode())
+
+        val listRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(devicesUri)
+                    .header("Authorization", "Bearer $adminToken")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, listRes.statusCode())
+        val listJson = objectMapper.readTree(listRes.body())
+        assertEquals("OK", listJson["code"].asString())
+        assertEquals(1, listJson["data"].size())
+        assertEquals(spkiPublicKey, listJson["data"][0]["id"].asString())
+        assertEquals("workstation-1", listJson["data"][0]["name"].asString())
+        assertTrue(listJson["data"][0]["publicKey"] == null)
+        assertTrue(listJson["data"][0]["registeredAt"] == null)
+        assertTrue(listJson["data"][0]["encPublicKey"] == null)
     }
 
     private fun issueEnrollmentToken(adminToken: String): String {

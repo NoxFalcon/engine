@@ -26,6 +26,20 @@ interface DeviceMapper {
     ): RegisteredDevice?
 
     /**
+     * 按注册时间倒序查询全部已注册设备。
+     *
+     * @return 已注册设备列表
+     */
+    @Select(
+        """
+        SELECT public_key, enc_public_key, name, registered_at
+        FROM devices
+        ORDER BY registered_at DESC
+        """,
+    )
+    fun listAll(): List<RegisteredDevice>
+
+    /**
      * 原子插入新设备记录；若主键 `public_key` 已存在则忽略并返回 `0`。
      *
      * @param publicKey 规范化后的 Ed25519 签名公钥
