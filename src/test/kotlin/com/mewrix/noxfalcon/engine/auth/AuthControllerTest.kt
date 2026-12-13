@@ -155,7 +155,8 @@ class AuthControllerTest {
                 ),
                 activeToken,
             )
-        assertEquals(401, wrongOldRes.statusCode())
+        assertEquals(400, wrongOldRes.statusCode())
+        assertTrue(wrongOldRes.body().contains("INVALID_CURRENT_PASSWORD"))
 
         // 仅修改密码（newUsername 留空保持不变）
         val changeRes =
@@ -225,6 +226,35 @@ class AuthControllerTest {
                 objectMapper.writeValueAsString(mapOf("username" to "nox", "password" to "NewPass123!")),
             )
         assertEquals(200, newUsernameLogin.statusCode())
+
+        // 同时修改用户名与密码，两者均应生效
+        val bothToken =
+            objectMapper
+                .readTree(newUsernameLogin.body())
+                .get("data")
+                .get("token")
+                .asString()
+        val bothUpdateRes =
+            sendJson(
+                "PATCH",
+                credentialsUri,
+                objectMapper.writeValueAsString(
+                    mapOf(
+                        "currentPassword" to "NewPass123!",
+                        "newUsername" to "nox2",
+                        "newPassword" to "NewPass456!",
+                    ),
+                ),
+                bothToken,
+            )
+        assertEquals(200, bothUpdateRes.statusCode())
+
+        val bothLoginRes =
+            postJson(
+                loginUri,
+                objectMapper.writeValueAsString(mapOf("username" to "nox2", "password" to "NewPass456!")),
+            )
+        assertEquals(200, bothLoginRes.statusCode())
     }
 
     private fun sendJson(

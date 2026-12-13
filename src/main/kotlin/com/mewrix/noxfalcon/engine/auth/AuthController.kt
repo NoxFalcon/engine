@@ -35,6 +35,7 @@ enum class AuthErrorCode(
     BLANK_CREDENTIALS(HttpStatus.BAD_REQUEST, "auth.blank_credentials"),
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "auth.invalid_credentials"),
     EMPTY_CREDENTIALS_UPDATE(HttpStatus.BAD_REQUEST, "auth.empty_credentials_update"),
+    INVALID_CURRENT_PASSWORD(HttpStatus.BAD_REQUEST, "auth.invalid_current_password"),
     WEAK_PASSWORD(HttpStatus.BAD_REQUEST, "auth.weak_password"),
     ;
 
@@ -168,7 +169,7 @@ class AuthController(
 
         val account = accountMapper.findSingle()
         if (account == null || !passwordEncoder.matches(request.currentPassword, account.passwordHash)) {
-            return responseFactory.error(AuthErrorCode.INVALID_CREDENTIALS)
+            return responseFactory.error(AuthErrorCode.INVALID_CURRENT_PASSWORD)
         }
 
         val newHash = targetPassword?.let { requireNotNull(passwordEncoder.encode(it)) }
