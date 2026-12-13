@@ -1,5 +1,6 @@
 package com.mewrix.noxfalcon.engine.auth
 
+import com.mewrix.noxfalcon.engine.AppContext
 import com.mewrix.noxfalcon.engine.session.SessionManager
 import com.mewrix.noxfalcon.engine.web.ApiResponse
 import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
@@ -89,6 +90,7 @@ class AuthInterceptor(
 @Configuration
 class AuthWebMvcConfiguration(
     private val authInterceptor: AuthInterceptor,
+    private val appContext: AppContext,
 ) : WebMvcConfigurer {
     /**
      * 注册鉴权拦截器并配置公开路径白名单。
@@ -96,9 +98,15 @@ class AuthWebMvcConfiguration(
      * @param registry Spring MVC 拦截器注册表
      */
     override fun addInterceptors(registry: InterceptorRegistry) {
-        registry
-            .addInterceptor(authInterceptor)
-            .addPathPatterns("/api/**")
-            .excludePathPatterns("/api/v1/auth/login")
+        val registration =
+            registry
+                .addInterceptor(authInterceptor)
+                .addPathPatterns("/api/**")
+                .excludePathPatterns("/api/v1/auth/login")
+
+        // 非生产环境放行 OpenAPI 文档端点，生产环境必须携带令牌访问
+        if (!appContext.isProd()) {
+            registration.excludePathPatterns("/api/openapi.json")
+        }
     }
 }

@@ -23,3 +23,7 @@ spring:
     basename: i18n/messages
     encoding: UTF-8
     fallback-to-system-locale: false
+
+springdoc:
+  api-docs:
+    path: /api/openapi.json

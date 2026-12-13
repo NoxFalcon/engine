@@ -66,6 +66,18 @@ class AuthInterceptorTest {
                 HttpResponse.BodyHandlers.ofString(),
             )
         assertEquals(404, validRes.statusCode())
+
+        // 非生产环境 /api/openapi.json 无需令牌即可访问
+        val openApiRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(URI.create("http://localhost:$port/api/openapi.json"))
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, openApiRes.statusCode())
+        assertTrue(openApiRes.body().contains("\"openapi\""))
     }
 
     companion object {
