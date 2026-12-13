@@ -1,10 +1,10 @@
 package com.mewrix.noxfalcon.engine.auth
 
 import com.mewrix.noxfalcon.engine.account.AccountMapper
-import com.mewrix.noxfalcon.engine.i18n.I18n
 import com.mewrix.noxfalcon.engine.session.SessionManager
 import com.mewrix.noxfalcon.engine.web.ApiErrorCode
 import com.mewrix.noxfalcon.engine.web.ApiResponse
+import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -65,7 +65,7 @@ class AuthController(
     private val accountMapper: AccountMapper,
     private val passwordEncoder: PasswordEncoder,
     private val sessionManager: SessionManager,
-    private val i18n: I18n,
+    private val responseFactory: ApiResponseFactory,
 ) {
     /**
      * 校验账户密码并签发会话令牌。
@@ -82,7 +82,7 @@ class AuthController(
             val error = AuthErrorCode.BLANK_CREDENTIALS
             return ResponseEntity
                 .status(error.httpStatus)
-                .body(ApiResponse.error(error, i18n.getMessage(error)))
+                .body(responseFactory.error(error))
         }
 
         val storedHash = accountMapper.findPasswordHashByUsername(username)
@@ -90,15 +90,12 @@ class AuthController(
             val error = AuthErrorCode.INVALID_CREDENTIALS
             return ResponseEntity
                 .status(error.httpStatus)
-                .body(ApiResponse.error(error, i18n.getMessage(error)))
+                .body(responseFactory.error(error))
         }
 
         val issued = sessionManager.createSession()
         return ResponseEntity.ok(
-            ApiResponse.ok(
-                data = LoginResponse(token = issued.token, expiresAt = issued.expiresAt),
-                message = i18n.getMessage("common.ok"),
-            ),
+            responseFactory.ok(LoginResponse(token = issued.token, expiresAt = issued.expiresAt)),
         )
     }
 
@@ -113,6 +110,6 @@ class AuthController(
         @RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?,
     ): ResponseEntity<ApiResponse<Unit>> {
         AuthInterceptor.extractBearerToken(authorization)?.let(sessionManager::revoke)
-        return ResponseEntity.ok(ApiResponse.ok(i18n.getMessage("common.ok")))
+        return ResponseEntity.ok(responseFactory.ok())
     }
 }

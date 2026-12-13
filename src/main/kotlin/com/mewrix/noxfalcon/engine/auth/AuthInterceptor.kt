@@ -1,8 +1,7 @@
 package com.mewrix.noxfalcon.engine.auth
 
-import com.mewrix.noxfalcon.engine.i18n.I18n
 import com.mewrix.noxfalcon.engine.session.SessionManager
-import com.mewrix.noxfalcon.engine.web.ApiResponse
+import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.servlet.http.HttpServletResponse
 import org.springframework.context.annotation.Configuration
@@ -22,7 +21,7 @@ import tools.jackson.databind.ObjectMapper
 class AuthInterceptor(
     private val sessionManager: SessionManager,
     private val objectMapper: ObjectMapper,
-    private val i18n: I18n,
+    private val responseFactory: ApiResponseFactory,
 ) : HandlerInterceptor {
     /**
      * 校验请求携带的 Bearer 令牌，未认证请求直接返回 401。
@@ -58,7 +57,7 @@ class AuthInterceptor(
      */
     private fun writeUnauthorized(response: HttpServletResponse) {
         val errorCode = AuthErrorCode.UNAUTHORIZED
-        val body = ApiResponse.error(errorCode, i18n.getMessage(errorCode))
+        val body = responseFactory.error(errorCode)
         response.status = errorCode.httpStatus.value()
         response.contentType = MediaType.APPLICATION_JSON_VALUE
         response.characterEncoding = Charsets.UTF_8.name()
