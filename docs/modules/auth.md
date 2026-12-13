@@ -31,5 +31,6 @@ sequenceDiagram
 | 接口 | 鉴权 | 说明 |
 | --- | --- | --- |
 | `POST /api/v1/auth/login` | 公开 | 校验用户名密码并签发 Bearer 令牌 |
+| `GET /api/v1/auth/me` | Bearer | 校验当前令牌并返回登录用户名 |
 | `POST /api/v1/auth/logout` | Bearer | 吊销当前请求携带的令牌 |
 | `PATCH /api/v1/auth/credentials` | Bearer | 校验当前密码后按需更新 `id = 1` 用户名或密码（留空保持不变，不可同时为空）并清空全部会话 |
