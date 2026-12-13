@@ -1,3 +1,12 @@
 spring:
   application:
     name: engine
+  datasource:
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      # SQLite 单文件写锁限制为单连接，配合 WAL 模式降低阻塞概率
+      maximum-pool-size: 1
+      connection-init-sql: PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+      pool-name: noxfalcon-sqlite
+  flyway:
+    locations: classpath:db/engine
