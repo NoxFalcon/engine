@@ -12,8 +12,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * 内存中的已注册设备记录（以规范化后的 Ed25519 公钥作为唯一标识，暂未持久化到数据库）。
  *
- * @property publicKey 规范化后的 Base64 编码 Ed25519 公钥（X.509 SPKI，用于身份标识与验签）
- * @property encPublicKey 规范化后的 Base64 编码 X25519 公钥（X.509 SPKI，用于服务端向设备单向加密）
+ * @property publicKey 规范化后的 Base64URL（无填充）编码 Ed25519 公钥（X.509 SPKI，用于身份标识与验签）
+ * @property encPublicKey 规范化后的 Base64URL（无填充）编码 X25519 公钥（X.509 SPKI，用于服务端向设备单向加密）
  * @property name 设备名称
  * @property registeredAt 注册时间（Unix 秒）
  */
@@ -64,10 +64,10 @@ class DeviceRegistry {
     fun findByPublicKey(normalizedPublicKey: String): RegisteredDevice? = devices[normalizedPublicKey]
 
     /**
-     * 校验并规范化 Base64/Base64URL 编码的 Ed25519 公钥（支持 32 字节原始公钥或 X.509 SPKI 格式）。
+     * 校验并规范化 Base64URL（无填充）编码的 Ed25519 公钥（支持 32 字节原始公钥或 X.509 SPKI 格式）。
      *
      * @param rawPublicKey 客户端提交的公钥字符串
-     * @return 规范化后的标准 Base64（X.509 SPKI）公钥，非法时返回 `null`
+     * @return 规范化后的 Base64URL（无填充，X.509 SPKI）公钥，非法时返回 `null`
      */
     fun normalizeEd25519PublicKey(rawPublicKey: String): String? =
         normalizeCurve25519PublicKey(rawPublicKey, ED25519_ALGORITHM, ED25519_SPKI_PREFIX) {
@@ -75,10 +75,10 @@ class DeviceRegistry {
         }
 
     /**
-     * 校验并规范化 Base64/Base64URL 编码的 X25519 公钥（支持 32 字节原始公钥或 X.509 SPKI 格式）。
+     * 校验并规范化 Base64URL（无填充）编码的 X25519 公钥（支持 32 字节原始公钥或 X.509 SPKI 格式）。
      *
      * @param rawPublicKey 客户端提交的加密公钥字符串
-     * @return 规范化后的标准 Base64（X.509 SPKI）公钥，非法时返回 `null`
+     * @return 规范化后的 Base64URL（无填充，X.509 SPKI）公钥，非法时返回 `null`
      */
     fun normalizeX25519PublicKey(rawPublicKey: String): String? =
         normalizeCurve25519PublicKey(rawPublicKey, X25519_ALGORITHM, X25519_SPKI_PREFIX) {
@@ -88,11 +88,11 @@ class DeviceRegistry {
     /**
      * 统一的 Curve25519 系列公钥校验与规范化辅助方法。
      *
-     * @param rawPublicKey 原始 Base64/Base64URL 公钥文本
+     * @param rawPublicKey 原始 Base64URL（无填充）公钥文本
      * @param algorithm JCA 密钥算法名称（`Ed25519` 或 `X25519`）
      * @param spkiPrefix 12 字节 RFC 8410 SPKI ASN.1 头部
      * @param typeCheck 解析后的公钥类型断言
-     * @return 规范化后的标准 Base64（X.509 SPKI）公钥，非法时返回 `null`
+     * @return 规范化后的 Base64URL（无填充，X.509 SPKI）公钥，非法时返回 `null`
      */
     private fun normalizeCurve25519PublicKey(
         rawPublicKey: String,
@@ -105,7 +105,7 @@ class DeviceRegistry {
             return null
         }
 
-        val decoded = decodeBase64(trimmed) ?: return null
+        val decoded = decodeBase64Url(trimmed) ?: return null
         val spkiBytes =
             if (decoded.size == RAW_CURVE25519_KEY_BYTES) {
                 spkiPrefix + decoded
@@ -116,7 +116,7 @@ class DeviceRegistry {
         return try {
             val key = KeyFactory.getInstance(algorithm).generatePublic(X509EncodedKeySpec(spkiBytes))
             if (typeCheck(key)) {
-                Base64.getEncoder().encodeToString(key.encoded)
+                Base64.getUrlEncoder().withoutPadding().encodeToString(key.encoded)
             } else {
                 null
             }
@@ -126,21 +126,21 @@ class DeviceRegistry {
     }
 
     /**
-     * 兼容标准 Base64 与 Base64URL 编码解码公钥字节。
+     * 按无填充 Base64URL 解码公钥字节。
      *
      * @param value 待解码文本
-     * @return 解码后的字节数组，格式非法时返回 `null`
+     * @return 解码后的字节数组，格式非法或包含 `=` 填充时返回 `null`
      */
-    private fun decodeBase64(value: String): ByteArray? =
-        try {
-            Base64.getDecoder().decode(value)
-        } catch (_: IllegalArgumentException) {
-            try {
-                Base64.getUrlDecoder().decode(value)
-            } catch (_: IllegalArgumentException) {
-                null
-            }
+    private fun decodeBase64Url(value: String): ByteArray? {
+        if (value.contains('=')) {
+            return null
         }
+        return try {
+            Base64.getUrlDecoder().decode(value)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
 
     companion object {
         private const val ED25519_ALGORITHM = "Ed25519"

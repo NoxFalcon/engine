@@ -45,11 +45,11 @@ class DeviceRegistrationTest {
         val enrollmentToken = issueEnrollmentToken(adminToken)
 
         val keyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-        val spkiPublicKey = Base64.getEncoder().encodeToString(keyPair.public.encoded)
+        val spkiPublicKey = Base64.getUrlEncoder().withoutPadding().encodeToString(keyPair.public.encoded)
         val encKeyPair = KeyPairGenerator.getInstance("X25519").generateKeyPair()
-        val spkiEncPublicKey = Base64.getEncoder().encodeToString(encKeyPair.public.encoded)
+        val spkiEncPublicKey = Base64.getUrlEncoder().withoutPadding().encodeToString(encKeyPair.public.encoded)
         val otherKeyPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-        val otherPublicKey = Base64.getEncoder().encodeToString(otherKeyPair.public.encoded)
+        val otherPublicKey = Base64.getUrlEncoder().withoutPadding().encodeToString(otherKeyPair.public.encoded)
         val registerUri = URI.create("http://localhost:$port/api/v1/devices/register")
         val nowTimestamp = Instant.now().epochSecond.toString()
 
