@@ -104,20 +104,121 @@ class AuthControllerTest {
                 HttpResponse.BodyHandlers.ofString(),
             )
         assertEquals(401, secondLogoutRes.statusCode())
+
+        // 重新登录后修改密码，并验证旧令牌与旧密码同时失效
+        val reloginRes =
+            postJson(
+                loginUri,
+                objectMapper.writeValueAsString(mapOf("username" to "admin", "password" to initialPassword)),
+            )
+        val activeToken =
+            objectMapper
+                .readTree(reloginRes.body())
+                .get("data")
+                .get("token")
+                .asString()
+        val passwordUri = URI.create("http://localhost:$port/api/v1/auth/password")
+
+        val weakRes =
+            postJson(
+                passwordUri,
+                objectMapper.writeValueAsString(mapOf("oldPassword" to initialPassword, "newPassword" to "123")),
+                activeToken,
+            )
+        assertEquals(400, weakRes.statusCode())
+        assertTrue(weakRes.body().contains("WEAK_PASSWORD"))
+
+        val wrongOldRes =
+            postJson(
+                passwordUri,
+                objectMapper.writeValueAsString(mapOf("oldPassword" to "wrong-old", "newPassword" to "NewPass123!")),
+                activeToken,
+            )
+        assertEquals(401, wrongOldRes.statusCode())
+
+        val changeRes =
+            postJson(
+                passwordUri,
+                objectMapper.writeValueAsString(
+                    mapOf("oldPassword" to initialPassword, "newPassword" to "NewPass123!"),
+                ),
+                activeToken,
+            )
+        assertEquals(200, changeRes.statusCode())
+
+        // 旧令牌已被全量吊销
+        val revokedCheck =
+            client.send(
+                HttpRequest
+                    .newBuilder(logoutUri)
+                    .header("Authorization", "Bearer $activeToken")
+                    .POST(HttpRequest.BodyPublishers.noBody())
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(401, revokedCheck.statusCode())
+
+        // 旧密码失效，新密码可正常登录
+        val oldPassLogin =
+            postJson(
+                loginUri,
+                objectMapper.writeValueAsString(mapOf("username" to "admin", "password" to initialPassword)),
+            )
+        assertEquals(401, oldPassLogin.statusCode())
+
+        val newPassLogin =
+            postJson(
+                loginUri,
+                objectMapper.writeValueAsString(mapOf("username" to "admin", "password" to "NewPass123!")),
+            )
+        assertEquals(200, newPassLogin.statusCode())
+
+        // 修改用户名后，旧用户名不可登录，新用户名可正常登录
+        val postChangeToken =
+            objectMapper
+                .readTree(newPassLogin.body())
+                .get("data")
+                .get("token")
+                .asString()
+        val usernameUri = URI.create("http://localhost:$port/api/v1/auth/username")
+        val renameRes =
+            postJson(
+                usernameUri,
+                objectMapper.writeValueAsString(mapOf("password" to "NewPass123!", "newUsername" to "nox")),
+                postChangeToken,
+            )
+        assertEquals(200, renameRes.statusCode())
+
+        val oldUsernameLogin =
+            postJson(
+                loginUri,
+                objectMapper.writeValueAsString(mapOf("username" to "admin", "password" to "NewPass123!")),
+            )
+        assertEquals(401, oldUsernameLogin.statusCode())
+
+        val newUsernameLogin =
+            postJson(
+                loginUri,
+                objectMapper.writeValueAsString(mapOf("username" to "nox", "password" to "NewPass123!")),
+            )
+        assertEquals(200, newUsernameLogin.statusCode())
     }
 
     private fun postJson(
         uri: URI,
         json: String,
-    ): HttpResponse<String> =
-        client.send(
+        bearerToken: String? = null,
+    ): HttpResponse<String> {
+        val builder =
             HttpRequest
                 .newBuilder(uri)
                 .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
                 .POST(HttpRequest.BodyPublishers.ofString(json))
-                .build(),
-            HttpResponse.BodyHandlers.ofString(),
-        )
+        if (bearerToken != null) {
+            builder.header("Authorization", "Bearer $bearerToken")
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+    }
 
     companion object {
         @TempDir

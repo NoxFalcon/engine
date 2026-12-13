@@ -27,6 +27,8 @@ enum class AuthErrorCode(
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "auth.unauthorized"),
     BLANK_CREDENTIALS(HttpStatus.BAD_REQUEST, "auth.blank_credentials"),
     INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "auth.invalid_credentials"),
+    BLANK_PASSWORD_CHANGE(HttpStatus.BAD_REQUEST, "auth.blank_password_change"),
+    WEAK_PASSWORD(HttpStatus.BAD_REQUEST, "auth.weak_password"),
     ;
 
     override val code: String
@@ -53,6 +55,28 @@ data class LoginRequest(
 data class LoginResponse(
     val token: String,
     val expiresAt: Long,
+)
+
+/**
+ * 修改密码请求载荷。
+ *
+ * @property oldPassword 原密码
+ * @property newPassword 新密码
+ */
+data class ChangePasswordRequest(
+    val oldPassword: String = "",
+    val newPassword: String = "",
+)
+
+/**
+ * 修改用户名请求载荷。
+ *
+ * @property password 当前密码
+ * @property newUsername 新用户名
+ */
+data class ChangeUsernameRequest(
+    val password: String = "",
+    val newUsername: String = "",
 )
 
 /**
@@ -102,5 +126,64 @@ class AuthController(
     ): ApiResponse<Unit> {
         AuthInterceptor.extractBearerToken(authorization)?.let(sessionManager::revoke)
         return responseFactory.ok()
+    }
+
+    /**
+     * 修改唯一账户（`id = 1`）用户名并吊销全部既有会话。
+     *
+     * @param request 修改用户名请求体
+     * @return 统一成功或失败响应
+     */
+    @PostMapping("/username")
+    fun changeUsername(
+        @RequestBody request: ChangeUsernameRequest,
+    ): ApiResponse<Unit> {
+        val newUsername = request.newUsername.trim()
+        if (newUsername.isEmpty() || request.password.isEmpty()) {
+            return responseFactory.error(AuthErrorCode.BLANK_CREDENTIALS)
+        }
+
+        val account = accountMapper.findSingle()
+        if (account == null || !passwordEncoder.matches(request.password, account.passwordHash)) {
+            return responseFactory.error(AuthErrorCode.INVALID_CREDENTIALS)
+        }
+
+        accountMapper.updateUsername(newUsername)
+        // 改名后清空所有会话，强制使用新用户名重新认证
+        sessionManager.revokeAll()
+        return responseFactory.ok()
+    }
+
+    /**
+     * 修改唯一账户（`id = 1`）密码并吊销全部既有会话。
+     *
+     * @param request 修改密码请求体
+     * @return 统一成功或失败响应
+     */
+    @PostMapping("/password")
+    fun changePassword(
+        @RequestBody request: ChangePasswordRequest,
+    ): ApiResponse<Unit> {
+        if (request.oldPassword.isEmpty() || request.newPassword.isBlank()) {
+            return responseFactory.error(AuthErrorCode.BLANK_PASSWORD_CHANGE)
+        }
+        if (request.newPassword.length < MIN_PASSWORD_LENGTH) {
+            return responseFactory.error(AuthErrorCode.WEAK_PASSWORD)
+        }
+
+        val account = accountMapper.findSingle()
+        if (account == null || !passwordEncoder.matches(request.oldPassword, account.passwordHash)) {
+            return responseFactory.error(AuthErrorCode.INVALID_CREDENTIALS)
+        }
+
+        val newHash = requireNotNull(passwordEncoder.encode(request.newPassword))
+        accountMapper.updatePasswordHash(newHash)
+        // 改密后清空所有会话，强制旧令牌立即失效
+        sessionManager.revokeAll()
+        return responseFactory.ok()
+    }
+
+    companion object {
+        private const val MIN_PASSWORD_LENGTH = 8
     }
 }
