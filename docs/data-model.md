@@ -35,6 +35,24 @@
 | `created_at` | `INTEGER` | `NOT NULL` | 创建时间（Unix 秒） |
 | `expires_at` | `INTEGER` | `NOT NULL` | 过期时间（Unix 秒） |
 
+### `devices`（已注册设备）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `public_key` | `TEXT` | `PRIMARY KEY` | 规范化后的无填充 Base64URL Ed25519 公钥（设备唯一标识） |
+| `enc_public_key` | `TEXT` | `NOT NULL` | 规范化后的无填充 Base64URL X25519 加密公钥 |
+| `name` | `TEXT` | `NOT NULL` | 设备显示名称 |
+| `registered_at` | `INTEGER` | `NOT NULL` | 注册时间（Unix 秒） |
+| `updated_at` | `INTEGER` | `NOT NULL` | 更新时间（Unix 秒） |
+
+### `device_enrollment_tokens`（一次性设备注册码）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `token_hash` | `TEXT` | `PRIMARY KEY` | 一次性注册码的 SHA-256 十六进制摘要 |
+| `expires_at` | `INTEGER` | `NOT NULL` | 过期时间（Unix 秒） |
+| `created_at` | `INTEGER` | `NOT NULL` | 创建时间（Unix 秒） |
+
 ## 4. Flyway 迁移命名约定
 
 - 所有迁移脚本统一使用 **Unix 秒级时间戳** 作为版本号：`V<unix_seconds>__<description>.sql`。
