@@ -63,12 +63,16 @@ class WorkflowRunner(
         }
         if (triggerNodeId != null) {
             val matched = nodes.firstOrNull { it.id == triggerNodeId }
-            if (matched == null || !WorkflowNodeTypes.isTrigger(matched.type)) {
+            if (matched == null || !WorkflowNodeTypes.isTrigger(matched.type) || matched.disabled) {
                 throw WorkflowRunException(WorkflowErrorCode.INVALID_WORKFLOW_REQUEST)
             }
         }
         if (hasCycle(nodes, edges)) {
             throw WorkflowRunException(WorkflowErrorCode.WORKFLOW_CYCLE_DETECTED)
+        }
+        val activeTriggerIds = resolveActiveTriggerIds(nodes, triggerNodeId)
+        if (activeTriggerIds.isEmpty()) {
+            throw WorkflowRunException(WorkflowErrorCode.INVALID_WORKFLOW_REQUEST)
         }
 
         val runId = UUID.randomUUID().toString()
@@ -98,7 +102,6 @@ class WorkflowRunner(
                 startedAt = now,
             ),
         )
-        val activeTriggerIds = resolveActiveTriggerIds(nodes, triggerNodeId)
         for ((id, type) in nodes) {
             val initialStatus =
                 if (WorkflowNodeTypes.isTrigger(type) && !activeTriggerIds.contains(id)) {
@@ -905,6 +908,13 @@ class WorkflowRunner(
         )
     }
 
+    /**
+     * 解析本次运行应当激活的触发器节点集合；未指定触发器时仅激活启用的手动触发器。
+     *
+     * @param nodes 节点列表
+     * @param triggerNodeId 指定触发器节点 ID（可选）
+     * @return 激活的触发器节点 ID 集合
+     */
     private fun resolveActiveTriggerIds(
         nodes: List<WorkflowNode>,
         triggerNodeId: String?,
@@ -912,19 +922,9 @@ class WorkflowRunner(
         if (triggerNodeId != null) {
             return setOf(triggerNodeId)
         }
-        val triggerNodes = nodes.filter { WorkflowNodeTypes.isTrigger(it.type) }
-        val manualIds =
-            triggerNodes
-                .filter { it.type == WorkflowNodeTypes.TRIGGER_MANUAL && !it.disabled }
-                .mapTo(HashSet()) { it.id }
-        if (manualIds.isNotEmpty()) {
-            return manualIds
-        }
-        return if (triggerNodes.size == 1) {
-            setOf(triggerNodes[0].id)
-        } else {
-            emptySet()
-        }
+        return nodes
+            .filter { it.type == WorkflowNodeTypes.TRIGGER_MANUAL && !it.disabled }
+            .mapTo(HashSet()) { it.id }
     }
 
     /**
