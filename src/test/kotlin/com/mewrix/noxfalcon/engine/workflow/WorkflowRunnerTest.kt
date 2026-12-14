@@ -640,6 +640,24 @@ class WorkflowRunnerTest {
         assertEquals("cancel-flow", globalRuns[0]["workflowName"].asString())
         assertEquals("CANCELLED", globalRuns[0]["status"].asString())
 
+        // 工作流列表摘要附带 recentRuns 供近期构建条形图展示
+        val workflowsRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(URI.create("http://localhost:$port/api/v1/workflows"))
+                    .header("Authorization", "Bearer $adminToken")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, workflowsRes.statusCode())
+        val cancelFlowSummary =
+            objectMapper.readTree(workflowsRes.body())["data"].first {
+                it["id"].asString() == cancelFlowId
+            }
+        assertEquals("CANCELLED", cancelFlowSummary["recentRuns"][0]["status"].asString())
+        assertEquals(cancelRunId, cancelFlowSummary["recentRuns"][0]["runId"].asString())
+
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
     }
 

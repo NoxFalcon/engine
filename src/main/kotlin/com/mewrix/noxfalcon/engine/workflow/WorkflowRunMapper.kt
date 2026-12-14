@@ -163,6 +163,35 @@ interface WorkflowRunMapper {
     fun listLatestRunsByWorkflow(): List<WorkflowRunRecord>
 
     /**
+     * 查询每个工作流最近 N 次运行记录（按开始时间升序返回，便于直接绘制构建条形图）。
+     *
+     * @param limitPerWorkflow 每个工作流保留的最多运行条数
+     * @return 各工作流近期运行记录列表
+     */
+    @Select(
+        """
+        SELECT run_id, workflow_id, status, error, started_at, finished_at, NULL AS trigger_type
+        FROM (
+            SELECT
+                run_id,
+                workflow_id,
+                status,
+                error,
+                started_at,
+                finished_at,
+                rowid AS row_seq,
+                ROW_NUMBER() OVER (PARTITION BY workflow_id ORDER BY started_at DESC, rowid DESC) AS rn
+            FROM workflow_runs
+        ) ranked
+        WHERE rn <= #{limitPerWorkflow}
+        ORDER BY started_at ASC, row_seq ASC
+        """,
+    )
+    fun listRecentRunsPerWorkflow(
+        @Param("limitPerWorkflow") limitPerWorkflow: Int = 20,
+    ): List<WorkflowRunRecord>
+
+    /**
      * 查询指定工作流的全部运行记录（按开始时间倒序）。
      *
      * @param workflowId 工作流 ID

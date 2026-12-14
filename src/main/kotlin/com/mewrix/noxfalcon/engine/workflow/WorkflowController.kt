@@ -170,6 +170,7 @@ data class TriggerWorkflowRunRequest(
  * @property triggerTypes 触发器类型列表
  * @property lastRunStatus 最近一次运行状态（无运行记录时为 `null`）
  * @property lastRunAt 最近一次运行开始时间（Unix 秒，无运行记录时为 `null`）
+ * @property recentRuns 最近 N 次运行摘要列表（按时间正序）
  * @property updatedAt 最近更新时间（Unix 秒）
  */
 @Schema(description = "工作流列表项")
@@ -190,8 +191,30 @@ data class WorkflowSummaryResponse(
     val lastRunStatus: String?,
     @field:Schema(description = "最近运行时间（Unix 秒级时间戳）", nullable = true)
     val lastRunAt: Long?,
+    @field:Schema(description = "最近运行历史列表（按时间正序）")
+    val recentRuns: List<WorkflowRecentRunItem> = emptyList(),
     @field:Schema(description = "最近更新时间（Unix 秒级时间戳）")
     val updatedAt: Long,
+)
+
+/**
+ * 工作流近期单次运行轻量摘要，用于列表近期构建条形图展示。
+ *
+ * @property runId 运行实例唯一标识
+ * @property status 运行状态
+ * @property startedAt 开始时间（Unix 秒）
+ * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
+ */
+@Schema(description = "工作流近期运行摘要")
+data class WorkflowRecentRunItem(
+    @field:Schema(description = "运行实例唯一标识")
+    val runId: String,
+    @field:Schema(description = "运行状态", example = "SUCCEEDED")
+    val status: String,
+    @field:Schema(description = "开始时间（Unix 秒级时间戳）")
+    val startedAt: Long,
+    @field:Schema(description = "结束时间（Unix 秒级时间戳）", nullable = true)
+    val finishedAt: Long?,
 )
 
 @Schema(description = "工作流节点属性配置项 Schema")
@@ -593,7 +616,10 @@ class WorkflowController(
     @Operation(summary = "查询工作流列表", description = "需要管理员 Bearer 令牌鉴权；按最近更新时间倒序返回工作流摘要。")
     @GetMapping
     fun listWorkflows(): ApiResponse<List<WorkflowSummaryResponse>> {
-        val latestRunByWorkflow = workflowRunMapper.listLatestRunsByWorkflow().associateBy { it.workflowId }
+        val recentRunsByWorkflow =
+            workflowRunMapper
+                .listRecentRunsPerWorkflow(RECENT_RUNS_PER_WORKFLOW_LIMIT)
+                .groupBy { it.workflowId }
         return responseFactory.ok(
             workflowMapper.listAll().map { record ->
                 val nodes = objectMapper.readValue(record.nodesJson, NODE_LIST_TYPE)
@@ -602,7 +628,16 @@ class WorkflowController(
                         .filter { WorkflowNodeTypes.isTrigger(it.type) }
                         .map { it.type }
                         .distinct()
-                val latestRun = latestRunByWorkflow[record.id]
+                val recentRuns =
+                    recentRunsByWorkflow[record.id].orEmpty().map { run ->
+                        WorkflowRecentRunItem(
+                            runId = run.runId,
+                            status = run.status,
+                            startedAt = run.startedAt,
+                            finishedAt = run.finishedAt,
+                        )
+                    }
+                val latestRun = recentRuns.lastOrNull()
                 WorkflowSummaryResponse(
                     id = record.id,
                     name = record.name,
@@ -612,6 +647,7 @@ class WorkflowController(
                     triggerTypes = triggerTypes,
                     lastRunStatus = latestRun?.status,
                     lastRunAt = latestRun?.startedAt,
+                    recentRuns = recentRuns,
                     updatedAt = record.updatedAt,
                 )
             },
@@ -1087,6 +1123,7 @@ class WorkflowController(
         private const val DEFAULT_HANDLE = "default"
         private const val DEFAULT_RUNS_LIMIT = 50
         private const val MAX_RUNS_LIMIT = 200
+        private const val RECENT_RUNS_PER_WORKFLOW_LIMIT = 20
         private val SUPPORTED_IF_OPERATORS =
             setOf("equals", "not_equals", "contains", "not_contains", "regex", "gt", "lt")
         private val NODE_LIST_TYPE = object : TypeReference<List<WorkflowNode>>() {}
