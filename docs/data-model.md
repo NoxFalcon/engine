@@ -63,6 +63,23 @@
 | `agent_version` | `TEXT` | `NOT NULL` | `talon` 版本号 |
 | `last_seen_at` | `INTEGER` | `NOT NULL` | 最近一次心跳时间（Unix 秒） |
 
+### `device_tasks`（设备原子执行任务）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `task_id` | `TEXT` | `PRIMARY KEY` | 任务唯一标识（UUID） |
+| `device_public_key` | `TEXT` | `NOT NULL` / FK `devices(public_key) ON DELETE CASCADE` | 目标设备公钥 |
+| `action` | `TEXT` | `NOT NULL` | 动作类型（如 `shell`） |
+| `script` | `TEXT` | `NOT NULL` | 脚本内容 |
+| `timeout_seconds` | `INTEGER` | `NOT NULL` | 超时时间（秒） |
+| `status` | `TEXT` | `NOT NULL` | 任务状态（`PENDING` / `DISPATCHED` / `SUCCEEDED` / `FAILED`） |
+| `exit_code` | `INTEGER` | — | 进程退出码 |
+| `stdout` | `TEXT` | — | 标准输出 |
+| `stderr` | `TEXT` | — | 标准错误输出 |
+| `error` | `TEXT` | — | 执行错误描述 |
+| `created_at` | `INTEGER` | `NOT NULL` | 创建时间（Unix 秒） |
+| `finished_at` | `INTEGER` | — | 完成时间（Unix 秒） |
+
 ## 4. Flyway 迁移命名约定
 
 - 所有迁移脚本统一使用 **Unix 秒级时间戳** 作为版本号：`V<unix_seconds>__<description>.sql`。
