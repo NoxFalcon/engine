@@ -1,0 +1,281 @@
+package com.mewrix.noxfalcon.engine.workflow
+
+import com.mewrix.noxfalcon.engine.AppContextConfiguration
+import com.mewrix.noxfalcon.engine.account.AdminAccountInitializer
+import com.mewrix.noxfalcon.engine.device.DeviceRegistry
+import com.mewrix.noxfalcon.engine.device.TalonRequestVerifier
+import com.mewrix.noxfalcon.engine.device.TalonWebSocketHandler
+import com.mewrix.noxfalcon.protocol.talon.v1.TalonFrame
+import com.mewrix.noxfalcon.protocol.talon.v1.executeShellResult
+import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.http.MediaType
+import org.springframework.test.annotation.DirtiesContext
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import tools.jackson.databind.ObjectMapper
+import java.io.ByteArrayOutputStream
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.net.http.WebSocket
+import java.nio.ByteBuffer
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.time.Instant
+import java.util.Base64
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.TimeUnit
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class WorkflowRunnerTest {
+    @LocalServerPort
+    var port: Int = 0
+
+    @Autowired
+    lateinit var objectMapper: ObjectMapper
+
+    @Autowired
+    lateinit var deviceRegistry: DeviceRegistry
+
+    @Autowired
+    lateinit var talonRequestVerifier: TalonRequestVerifier
+
+    @Autowired
+    lateinit var talonWebSocketHandler: TalonWebSocketHandler
+
+    private val client = HttpClient.newHttpClient()
+
+    @Test
+    fun `executes dag workflow across manual trigger and online talon shell node`() {
+        val adminToken = loginAsAdmin()
+
+        // 注册并连接一台在线 talon 设备
+        val signPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val encPair = KeyPairGenerator.getInstance("X25519").generateKeyPair()
+        val deviceKey = Base64.getUrlEncoder().withoutPadding().encodeToString(signPair.public.encoded)
+        val encKey = Base64.getUrlEncoder().withoutPadding().encodeToString(encPair.public.encoded)
+        deviceRegistry.registerIfAbsent(deviceKey, encKey, "runner-node-1")
+
+        val wsUri = URI.create("ws://localhost:$port${TalonWebSocketHandler.WS_PATH}")
+        val timestamp = Instant.now().epochSecond.toString()
+        val wsPayload =
+            talonRequestVerifier.buildSigningPayload("GET", TalonWebSocketHandler.WS_PATH, timestamp, ByteArray(0))
+        val signature =
+            Signature
+                .getInstance("Ed25519")
+                .apply {
+                    initSign(signPair.private)
+                    update(wsPayload)
+                }.sign()
+        val shellRequestFuture = CompletableFuture<ByteArray>()
+        val binaryBuffer = ByteArrayOutputStream()
+        val ws =
+            client
+                .newWebSocketBuilder()
+                .header(TalonRequestVerifier.TIMESTAMP_HEADER, timestamp)
+                .header(TalonRequestVerifier.PUBLIC_KEY_HEADER, deviceKey)
+                .header(
+                    TalonRequestVerifier.SIGNATURE_HEADER,
+                    Base64.getUrlEncoder().withoutPadding().encodeToString(signature),
+                ).buildAsync(
+                    wsUri,
+                    object : WebSocket.Listener {
+                        override fun onBinary(
+                            webSocket: WebSocket,
+                            data: ByteBuffer,
+                            last: Boolean,
+                        ): CompletionStage<*>? {
+                            val bytes = ByteArray(data.remaining())
+                            data.get(bytes)
+                            binaryBuffer.writeBytes(bytes)
+                            if (last) {
+                                shellRequestFuture.complete(binaryBuffer.toByteArray())
+                                binaryBuffer.reset()
+                            }
+                            return super.onBinary(webSocket, data, last)
+                        }
+                    },
+                ).join()
+
+        val connectDeadline = System.currentTimeMillis() + 2000
+        while (!talonWebSocketHandler.isOnline(deviceKey) && System.currentTimeMillis() < connectDeadline) {
+            Thread.sleep(20)
+        }
+        assertTrue(talonWebSocketHandler.isOnline(deviceKey))
+
+        // 含环工作流触发时返回 400 WORKFLOW_CYCLE_DETECTED
+        val workflowsUri = URI.create("http://localhost:$port/api/v1/workflows")
+        val cyclicCreateRes =
+            postJson(
+                workflowsUri,
+                mapOf(
+                    "name" to "cyclic-flow",
+                    "nodes" to
+                        listOf(
+                            mapOf("id" to "a", "type" to "trigger.manual"),
+                            mapOf("id" to "b", "type" to "trigger.manual"),
+                        ),
+                    "edges" to
+                        listOf(
+                            mapOf("id" to "e1", "source" to "a", "target" to "b"),
+                            mapOf("id" to "e2", "source" to "b", "target" to "a"),
+                        ),
+                ),
+                adminToken,
+            )
+        assertEquals(201, cyclicCreateRes.statusCode())
+        val cyclicId = objectMapper.readTree(cyclicCreateRes.body())["data"]["id"].asString()
+        val cyclicRunRes =
+            postJson(
+                URI.create("http://localhost:$port/api/v1/workflows/$cyclicId/runs"),
+                emptyMap<String, Any>(),
+                adminToken,
+            )
+        assertEquals(400, cyclicRunRes.statusCode())
+        assertTrue(cyclicRunRes.body().contains("WORKFLOW_CYCLE_DETECTED"))
+
+        // 创建 trigger.manual -> device.shell 工作流并触发运行
+        val createRes =
+            postJson(
+                workflowsUri,
+                mapOf(
+                    "name" to "shell-dag",
+                    "nodes" to
+                        listOf(
+                            mapOf("id" to "n1", "type" to "trigger.manual", "label" to "Trigger"),
+                            mapOf(
+                                "id" to "n2",
+                                "type" to "device.shell",
+                                "label" to "Echo",
+                                "config" to mapOf("deviceId" to deviceKey, "script" to "echo workflow-ok"),
+                            ),
+                        ),
+                    "edges" to
+                        listOf(
+                            mapOf("id" to "e1", "source" to "n1", "target" to "n2"),
+                        ),
+                ),
+                adminToken,
+            )
+        assertEquals(201, createRes.statusCode())
+        val workflowId = objectMapper.readTree(createRes.body())["data"]["id"].asString()
+
+        val runRes =
+            postJson(
+                URI.create("http://localhost:$port/api/v1/workflows/$workflowId/runs"),
+                emptyMap<String, Any>(),
+                adminToken,
+            )
+        assertEquals(201, runRes.statusCode())
+        val runData = objectMapper.readTree(runRes.body())["data"]
+        val runId = runData["runId"].asString()
+        assertEquals("RUNNING", runData["status"].asString())
+
+        // talon 收到 Shell 执行指令并回传结果，驱动工作流收敛为 SUCCEEDED
+        val dispatchedFrame = TalonFrame.parseFrom(shellRequestFuture.get(3, TimeUnit.SECONDS))
+        assertTrue(dispatchedFrame.hasExecuteShellRequest())
+        val taskId = dispatchedFrame.executeShellRequest.taskId
+        assertEquals("echo workflow-ok", dispatchedFrame.executeShellRequest.script)
+
+        val resultFrame =
+            talonFrame {
+                protocolVersion = 1
+                id = taskId
+                this.timestamp = Instant.now().epochSecond
+                executeShellResult =
+                    executeShellResult {
+                        this.taskId = taskId
+                        exitCode = 0
+                        stdout = "workflow-ok\n"
+                        stderr = ""
+                        error = ""
+                        finishedAt = Instant.now().epochSecond
+                    }
+            }
+        ws.sendBinary(ByteBuffer.wrap(resultFrame.toByteArray()), true).join()
+
+        val detailUri = URI.create("http://localhost:$port/api/v1/workflows/$workflowId/runs/$runId")
+        val deadline = System.currentTimeMillis() + 3000
+        var finalBody = ""
+        while (System.currentTimeMillis() < deadline) {
+            val res =
+                client.send(
+                    HttpRequest
+                        .newBuilder(detailUri)
+                        .header("Authorization", "Bearer $adminToken")
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+            assertEquals(200, res.statusCode())
+            finalBody = res.body()
+            if (objectMapper.readTree(finalBody)["data"]["status"].asString() == "SUCCEEDED") {
+                break
+            }
+            Thread.sleep(20)
+        }
+
+        val finalData = objectMapper.readTree(finalBody)["data"]
+        assertEquals("SUCCEEDED", finalData["status"].asString())
+        val shellNode = finalData["nodes"].first { it["nodeId"].asString() == "n2" }
+        assertEquals("SUCCEEDED", shellNode["status"].asString())
+        assertEquals("workflow-ok\n", shellNode["output"]["stdout"].asString())
+
+        ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
+    }
+
+    private fun loginAsAdmin(): String {
+        val secretFile =
+            tempHomeDir
+                .resolve(AdminAccountInitializer.SECRETS_DIR)
+                .resolve(AdminAccountInitializer.ADMIN_SECRET_FILE)
+        val password = Files.readString(secretFile).trim()
+        val res =
+            postJson(
+                URI.create("http://localhost:$port/api/v1/auth/login"),
+                mapOf("username" to "admin", "password" to password),
+            )
+        assertEquals(200, res.statusCode())
+        return objectMapper.readTree(res.body())["data"]["token"].asString()
+    }
+
+    private fun postJson(
+        uri: URI,
+        payload: Any,
+        token: String? = null,
+    ): HttpResponse<String> {
+        val builder =
+            HttpRequest
+                .newBuilder(uri)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))
+        if (token != null) {
+            builder.header("Authorization", "Bearer $token")
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+    }
+
+    companion object {
+        @TempDir
+        @JvmStatic
+        lateinit var tempHomeDir: Path
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun registerHome(registry: DynamicPropertyRegistry) {
+            registry.add(AppContextConfiguration.HOME_ENV) { tempHomeDir.toString() }
+        }
+    }
+}

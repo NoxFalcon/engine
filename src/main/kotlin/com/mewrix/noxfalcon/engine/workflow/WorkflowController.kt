@@ -34,7 +34,9 @@ enum class WorkflowErrorCode(
     override val tag: String,
 ) : ApiErrorCode {
     INVALID_WORKFLOW_REQUEST(HttpStatus.BAD_REQUEST, "workflow.invalid_request"),
+    WORKFLOW_CYCLE_DETECTED(HttpStatus.BAD_REQUEST, "workflow.cycle_detected"),
     WORKFLOW_NOT_FOUND(HttpStatus.NOT_FOUND, "workflow.not_found"),
+    WORKFLOW_RUN_NOT_FOUND(HttpStatus.NOT_FOUND, "workflow.run_not_found"),
     ;
 
     override val code: String
@@ -177,6 +179,93 @@ data class WorkflowDetailResponse(
 )
 
 /**
+ * 工作流运行摘要响应载荷。
+ *
+ * @property runId 运行实例唯一标识
+ * @property workflowId 所属工作流 ID
+ * @property status 运行状态
+ * @property error 失败原因（可选）
+ * @property startedAt 开始时间（Unix 秒）
+ * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
+ */
+@Schema(description = "工作流运行摘要")
+data class WorkflowRunSummaryResponse(
+    @field:Schema(description = "运行实例唯一标识")
+    val runId: String,
+    @field:Schema(description = "所属工作流 ID")
+    val workflowId: String,
+    @field:Schema(description = "运行状态", example = "SUCCEEDED")
+    val status: String,
+    @field:Schema(description = "失败原因", nullable = true)
+    val error: String?,
+    @field:Schema(description = "开始时间（Unix 秒级时间戳）")
+    val startedAt: Long,
+    @field:Schema(description = "结束时间（Unix 秒级时间戳）", nullable = true)
+    val finishedAt: Long?,
+)
+
+/**
+ * 节点运行状态响应载荷。
+ *
+ * @property nodeId 节点 ID
+ * @property nodeType 节点类型
+ * @property taskId 关联设备任务 ID（可选）
+ * @property status 节点状态
+ * @property output 节点输出对象（可选）
+ * @property error 失败原因（可选）
+ * @property startedAt 开始时间（Unix 秒，可选）
+ * @property finishedAt 结束时间（Unix 秒，可选）
+ */
+@Schema(description = "工作流节点运行状态")
+data class WorkflowNodeRunResponse(
+    @field:Schema(description = "节点 ID")
+    val nodeId: String,
+    @field:Schema(description = "节点类型")
+    val nodeType: String,
+    @field:Schema(description = "关联设备任务 ID", nullable = true)
+    val taskId: String?,
+    @field:Schema(description = "节点状态", example = "SUCCEEDED")
+    val status: String,
+    @field:Schema(description = "节点输出载荷", nullable = true)
+    val output: Map<String, Any?>?,
+    @field:Schema(description = "错误信息", nullable = true)
+    val error: String?,
+    @field:Schema(description = "开始时间（Unix 秒级时间戳）", nullable = true)
+    val startedAt: Long?,
+    @field:Schema(description = "结束时间（Unix 秒级时间戳）", nullable = true)
+    val finishedAt: Long?,
+)
+
+/**
+ * 工作流运行详情响应载荷。
+ *
+ * @property runId 运行实例唯一标识
+ * @property workflowId 所属工作流 ID
+ * @property status 运行状态
+ * @property error 失败原因（可选）
+ * @property startedAt 开始时间（Unix 秒）
+ * @property finishedAt 结束时间（Unix 秒，可选）
+ * @property nodes 各节点运行状态列表
+ */
+@Schema(description = "工作流运行详情")
+data class WorkflowRunDetailResponse(
+    @field:Schema(description = "运行实例唯一标识")
+    val runId: String,
+    @field:Schema(description = "所属工作流 ID")
+    val workflowId: String,
+    @field:Schema(description = "运行状态", example = "RUNNING")
+    val status: String,
+    @field:Schema(description = "失败原因", nullable = true)
+    val error: String?,
+    @field:Schema(description = "开始时间（Unix 秒级时间戳）")
+    val startedAt: Long,
+    @field:Schema(description = "结束时间（Unix 秒级时间戳）", nullable = true)
+    val finishedAt: Long?,
+    @field:Schema(description = "各节点运行状态列表")
+    val nodes: List<WorkflowNodeRunResponse>,
+)
+
+/**
  * 工作流定义管理 REST 接口控制器，供 `console` 画布加载与保存节点流。
  */
 @Tag(name = "Workflow", description = "节点式工作流定义与管理接口")
@@ -185,6 +274,8 @@ data class WorkflowDetailResponse(
 @RequestMapping("/api/v1/workflows")
 class WorkflowController(
     private val workflowMapper: WorkflowMapper,
+    private val workflowRunMapper: WorkflowRunMapper,
+    private val workflowRunner: WorkflowRunner,
     private val objectMapper: ObjectMapper,
     private val responseFactory: ApiResponseFactory,
 ) {
@@ -339,6 +430,77 @@ class WorkflowController(
     }
 
     /**
+     * 触发执行指定工作流，创建运行实例并推进可执行节点。
+     *
+     * @param id 工作流唯一标识
+     * @return 运行实例详情（HTTP 201）
+     */
+    @Operation(summary = "触发工作流运行", description = "需要管理员 Bearer 令牌鉴权；校验 DAG 无环后启动工作流并下发就绪节点。")
+    @PostMapping("/{id}/runs")
+    fun triggerWorkflowRun(
+        @Parameter(description = "工作流唯一标识")
+        @PathVariable id: String,
+    ): ApiResponse<WorkflowRunDetailResponse> {
+        val detail =
+            try {
+                workflowRunner.startRun(id)
+            } catch (ex: WorkflowRunException) {
+                return responseFactory.error(ex.errorCode)
+            }
+        return responseFactory.created(toRunDetailResponse(detail))
+    }
+
+    /**
+     * 查询指定工作流的历史运行列表（按开始时间倒序）。
+     *
+     * @param id 工作流唯一标识
+     * @return 运行摘要列表，工作流不存在时返回 404
+     */
+    @Operation(summary = "查询工作流运行列表", description = "需要管理员 Bearer 令牌鉴权；按开始时间倒序返回指定工作流的运行记录。")
+    @GetMapping("/{id}/runs")
+    fun listWorkflowRuns(
+        @Parameter(description = "工作流唯一标识")
+        @PathVariable id: String,
+    ): ApiResponse<List<WorkflowRunSummaryResponse>> {
+        if (workflowMapper.findById(id) == null) {
+            return responseFactory.error(WorkflowErrorCode.WORKFLOW_NOT_FOUND)
+        }
+        return responseFactory.ok(
+            workflowRunMapper.listRunsByWorkflowId(id).map {
+                WorkflowRunSummaryResponse(
+                    runId = it.runId,
+                    workflowId = it.workflowId,
+                    status = it.status,
+                    error = it.error,
+                    startedAt = it.startedAt,
+                    finishedAt = it.finishedAt,
+                )
+            },
+        )
+    }
+
+    /**
+     * 查询指定工作流单次运行的详细状态与各节点输出。
+     *
+     * @param id 工作流唯一标识
+     * @param runId 运行实例 ID
+     * @return 运行详情，不存在时返回 404
+     */
+    @Operation(summary = "查询工作流运行详情", description = "需要管理员 Bearer 令牌鉴权；返回运行实例及各节点执行状态与输出。")
+    @GetMapping("/{id}/runs/{runId}")
+    fun getWorkflowRun(
+        @Parameter(description = "工作流唯一标识")
+        @PathVariable id: String,
+        @Parameter(description = "运行实例唯一标识")
+        @PathVariable runId: String,
+    ): ApiResponse<WorkflowRunDetailResponse> {
+        val detail =
+            workflowRunner.getRunDetail(id, runId)
+                ?: return responseFactory.error(WorkflowErrorCode.WORKFLOW_RUN_NOT_FOUND)
+        return responseFactory.ok(toRunDetailResponse(detail))
+    }
+
+    /**
      * 校验工作流名称、节点 ID 唯一性及连线端点合法性（禁止自环或悬空引用）。
      *
      * @param name 已裁剪的工作流名称
@@ -394,8 +556,33 @@ class WorkflowController(
         )
     }
 
+    private fun toRunDetailResponse(detail: WorkflowRunDetail): WorkflowRunDetailResponse =
+        WorkflowRunDetailResponse(
+            runId = detail.run.runId,
+            workflowId = detail.run.workflowId,
+            status = detail.run.status,
+            error = detail.run.error,
+            startedAt = detail.run.startedAt,
+            finishedAt = detail.run.finishedAt,
+            nodes =
+                detail.nodeRuns.map { nodeRun ->
+                    val output = nodeRun.outputJson?.let { objectMapper.readValue(it, OUTPUT_MAP_TYPE) }
+                    WorkflowNodeRunResponse(
+                        nodeId = nodeRun.nodeId,
+                        nodeType = nodeRun.nodeType,
+                        taskId = nodeRun.taskId,
+                        status = nodeRun.status,
+                        output = output,
+                        error = nodeRun.error,
+                        startedAt = nodeRun.startedAt,
+                        finishedAt = nodeRun.finishedAt,
+                    )
+                },
+        )
+
     companion object {
         private val NODE_LIST_TYPE = object : TypeReference<List<WorkflowNode>>() {}
         private val EDGE_LIST_TYPE = object : TypeReference<List<WorkflowEdge>>() {}
+        private val OUTPUT_MAP_TYPE = object : TypeReference<Map<String, Any?>>() {}
     }
 }

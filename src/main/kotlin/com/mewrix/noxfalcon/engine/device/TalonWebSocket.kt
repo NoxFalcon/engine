@@ -5,6 +5,7 @@ import com.mewrix.noxfalcon.protocol.talon.v1.TalonFrame
 import com.mewrix.noxfalcon.protocol.talon.v1.heartbeatAck
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
 import org.slf4j.LoggerFactory
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.annotation.Configuration
 import org.springframework.stereotype.Component
 import org.springframework.web.socket.BinaryMessage
@@ -18,6 +19,15 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * 设备任务执行完成领域事件，用于解耦通知上层编排引擎推进后续节点。
+ *
+ * @property task 已落库完成的设备任务记录
+ */
+data class DeviceTaskCompletedEvent(
+    val task: DeviceTaskRecord,
+)
+
+/**
  * `talon` 设备 WebSocket 连接处理器，维护已验签设备的在线长连接会话。
  */
 @Component
@@ -25,6 +35,7 @@ class TalonWebSocketHandler(
     private val deviceRegistry: DeviceRegistry,
     private val deviceHeartbeatMapper: DeviceHeartbeatMapper,
     private val deviceTaskMapper: DeviceTaskMapper,
+    private val eventPublisher: ApplicationEventPublisher,
 ) : AbstractWebSocketHandler() {
     private val log = LoggerFactory.getLogger(javaClass)
     private val activeSessions = ConcurrentHashMap<String, WebSocketSession>()
@@ -141,15 +152,21 @@ class TalonWebSocketHandler(
                 DeviceTaskStatus.FAILED.name
             }
         val finishedAt = if (result.finishedAt > 0) result.finishedAt else Instant.now().epochSecond
-        deviceTaskMapper.completeTask(
-            taskId = result.taskId,
-            status = status,
-            exitCode = result.exitCode,
-            stdout = result.stdout,
-            stderr = result.stderr,
-            error = result.error.ifBlank { null },
-            finishedAt = finishedAt,
-        )
+        val updated =
+            deviceTaskMapper.completeTask(
+                taskId = result.taskId,
+                status = status,
+                exitCode = result.exitCode,
+                stdout = result.stdout,
+                stderr = result.stderr,
+                error = result.error.ifBlank { null },
+                finishedAt = finishedAt,
+            )
+        if (updated > 0) {
+            deviceTaskMapper.findByTaskId(result.taskId)?.let {
+                eventPublisher.publishEvent(DeviceTaskCompletedEvent(it))
+            }
+        }
     }
 
     /**

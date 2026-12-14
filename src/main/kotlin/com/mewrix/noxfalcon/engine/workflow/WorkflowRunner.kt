@@ -1,0 +1,391 @@
+package com.mewrix.noxfalcon.engine.workflow
+
+import com.mewrix.noxfalcon.engine.device.DeviceTaskCompletedEvent
+import com.mewrix.noxfalcon.engine.device.DeviceTaskDispatcher
+import com.mewrix.noxfalcon.engine.device.DeviceTaskStatus
+import org.slf4j.LoggerFactory
+import org.springframework.context.event.EventListener
+import org.springframework.stereotype.Component
+import tools.jackson.core.type.TypeReference
+import tools.jackson.databind.ObjectMapper
+import java.time.Instant
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/**
+ * 工作流启动失败异常，携带语义化 [WorkflowErrorCode] 供控制器返回统一错误响应。
+ *
+ * @property errorCode 工作流模块错误码
+ */
+class WorkflowRunException(
+    val errorCode: WorkflowErrorCode,
+) : RuntimeException(errorCode.code)
+
+/**
+ * 节点式工作流 DAG 编排执行引擎，负责拓扑校验、节点推进及设备任务回执联动。
+ */
+@Component
+class WorkflowRunner(
+    private val workflowMapper: WorkflowMapper,
+    private val workflowRunMapper: WorkflowRunMapper,
+    private val deviceTaskDispatcher: DeviceTaskDispatcher,
+    private val objectMapper: ObjectMapper,
+) {
+    private val log = LoggerFactory.getLogger(javaClass)
+    private val runLocks = ConcurrentHashMap<String, ReentrantLock>()
+
+    /**
+     * 触发指定工作流运行，校验无环后创建运行实例并推进可执行节点。
+     *
+     * @param workflowId 工作流 ID
+     * @return 运行实例及各节点当前状态
+     */
+    fun startRun(workflowId: String): WorkflowRunDetail {
+        val workflow =
+            workflowMapper.findById(workflowId)
+                ?: throw WorkflowRunException(WorkflowErrorCode.WORKFLOW_NOT_FOUND)
+
+        val nodes = objectMapper.readValue(workflow.nodesJson, NODE_LIST_TYPE)
+        val edges = objectMapper.readValue(workflow.edgesJson, EDGE_LIST_TYPE)
+        if (nodes.isEmpty()) {
+            throw WorkflowRunException(WorkflowErrorCode.INVALID_WORKFLOW_REQUEST)
+        }
+        if (hasCycle(nodes, edges)) {
+            throw WorkflowRunException(WorkflowErrorCode.WORKFLOW_CYCLE_DETECTED)
+        }
+
+        val runId = UUID.randomUUID().toString()
+        val now = Instant.now().epochSecond
+        workflowRunMapper.insertRun(
+            runId = runId,
+            workflowId = workflowId,
+            status = WorkflowRunStatus.RUNNING.name,
+            startedAt = now,
+        )
+        for ((id, type) in nodes) {
+            workflowRunMapper.insertNodeRun(
+                runId = runId,
+                nodeId = id,
+                nodeType = type,
+                status = WorkflowNodeStatus.PENDING.name,
+            )
+        }
+
+        advanceRun(runId, nodes, edges)
+        return requireNotNull(getRunDetail(workflowId, runId))
+    }
+
+    /**
+     * 查询指定工作流下的运行实例详情。
+     *
+     * @param workflowId 工作流 ID
+     * @param runId 运行实例 ID
+     * @return 运行实例详情，不存在或归属不匹配时返回 `null`
+     */
+    fun getRunDetail(
+        workflowId: String,
+        runId: String,
+    ): WorkflowRunDetail? {
+        val run = workflowRunMapper.findRunById(runId) ?: return null
+        if (run.workflowId != workflowId) {
+            return null
+        }
+        val nodeRuns = workflowRunMapper.listNodeRuns(runId)
+        return WorkflowRunDetail(run = run, nodeRuns = nodeRuns)
+    }
+
+    /**
+     * 监听设备任务完成事件，回写对应节点结果并继续推进下游 DAG 节点。
+     *
+     * @param event 设备任务完成事件
+     */
+    @EventListener
+    fun onDeviceTaskCompleted(event: DeviceTaskCompletedEvent) {
+        val task = event.task
+        val nodeRun = workflowRunMapper.findNodeRunByTaskId(task.taskId) ?: return
+        val run = workflowRunMapper.findRunById(nodeRun.runId) ?: return
+        val workflow = workflowMapper.findById(run.workflowId) ?: return
+
+        val nodes = objectMapper.readValue(workflow.nodesJson, NODE_LIST_TYPE)
+        val edges = objectMapper.readValue(workflow.edgesJson, EDGE_LIST_TYPE)
+
+        val lock = runLocks.computeIfAbsent(run.runId) { ReentrantLock() }
+        lock.withLock {
+            val status =
+                if (task.status == DeviceTaskStatus.SUCCEEDED.name) {
+                    WorkflowNodeStatus.SUCCEEDED.name
+                } else {
+                    WorkflowNodeStatus.FAILED.name
+                }
+            val outputJson =
+                objectMapper.writeValueAsString(
+                    mapOf(
+                        "exitCode" to task.exitCode,
+                        "stdout" to (task.stdout ?: ""),
+                        "stderr" to (task.stderr ?: ""),
+                    ),
+                )
+            val finishedAt = task.finishedAt ?: Instant.now().epochSecond
+            workflowRunMapper.completeNodeRun(
+                runId = run.runId,
+                nodeId = nodeRun.nodeId,
+                status = status,
+                outputJson = outputJson,
+                error = task.error,
+                startedAt = nodeRun.startedAt ?: finishedAt,
+                finishedAt = finishedAt,
+            )
+            advanceRunLocked(run.runId, nodes, edges)
+        }
+    }
+
+    /**
+     * 在持有运行实例锁的前提下推进所有已就绪的下游节点。
+     *
+     * @param runId 运行实例 ID
+     * @param nodes 工作流节点列表
+     * @param edges 工作流有向边列表
+     */
+    private fun advanceRun(
+        runId: String,
+        nodes: List<WorkflowNode>,
+        edges: List<WorkflowEdge>,
+    ) {
+        val lock = runLocks.computeIfAbsent(runId) { ReentrantLock() }
+        lock.withLock {
+            advanceRunLocked(runId, nodes, edges)
+        }
+    }
+
+    /**
+     * 执行单次拓扑就绪扫描，派发就绪节点并在全部终态时收敛运行实例状态。
+     *
+     * @param runId 运行实例 ID
+     * @param nodes 工作流节点列表
+     * @param edges 工作流有向边列表
+     */
+    private fun advanceRunLocked(
+        runId: String,
+        nodes: List<WorkflowNode>,
+        edges: List<WorkflowEdge>,
+    ) {
+        val run = workflowRunMapper.findRunById(runId) ?: return
+        if (run.finishedAt != null) {
+            runLocks.remove(runId)
+            return
+        }
+
+        val incomingByTarget = edges.groupBy { it.target }
+
+        while (true) {
+            val statusByNodeId = workflowRunMapper.listNodeRuns(runId).associate { it.nodeId to it.status }
+            if (statusByNodeId.values.any { it == WorkflowNodeStatus.FAILED.name }) {
+                break
+            }
+
+            var progressed = false
+            for (node in nodes) {
+                if (statusByNodeId[node.id] != WorkflowNodeStatus.PENDING.name) {
+                    continue
+                }
+                val upstreamReady =
+                    incomingByTarget[node.id].orEmpty().all { edge ->
+                        val upstreamStatus = statusByNodeId[edge.source]
+                        upstreamStatus == WorkflowNodeStatus.SUCCEEDED.name ||
+                            upstreamStatus == WorkflowNodeStatus.SKIPPED.name
+                    }
+                if (!upstreamReady) {
+                    continue
+                }
+
+                if (executeReadyNode(runId, node)) {
+                    progressed = true
+                }
+            }
+
+            if (!progressed) {
+                break
+            }
+        }
+
+        val finalNodeRuns = workflowRunMapper.listNodeRuns(runId)
+        val failedNode = finalNodeRuns.firstOrNull { it.status == WorkflowNodeStatus.FAILED.name }
+        val hasActive =
+            finalNodeRuns.any {
+                it.status == WorkflowNodeStatus.RUNNING.name
+            }
+        if (failedNode != null && !hasActive) {
+            workflowRunMapper.completeRun(
+                runId = runId,
+                status = WorkflowRunStatus.FAILED.name,
+                error = failedNode.error ?: "Node ${failedNode.nodeId} failed",
+                finishedAt = Instant.now().epochSecond,
+            )
+            runLocks.remove(runId)
+        } else if (finalNodeRuns.all {
+                it.status == WorkflowNodeStatus.SUCCEEDED.name || it.status == WorkflowNodeStatus.SKIPPED.name
+            }
+        ) {
+            workflowRunMapper.completeRun(
+                runId = runId,
+                status = WorkflowRunStatus.SUCCEEDED.name,
+                error = null,
+                finishedAt = Instant.now().epochSecond,
+            )
+            runLocks.remove(runId)
+        }
+    }
+
+    /**
+     * 执行单个就绪节点，返回是否同步推进了终态（触发下一轮扫描）。
+     *
+     * @param runId 运行实例 ID
+     * @param node 就绪节点定义
+     * @return 若节点同步结束（如触发器或禁用节点）返回 `true`，异步等待回执或失败返回 `false`
+     */
+    private fun executeReadyNode(
+        runId: String,
+        node: WorkflowNode,
+    ): Boolean {
+        val now = Instant.now().epochSecond
+        if (node.disabled) {
+            workflowRunMapper.completeNodeRun(
+                runId = runId,
+                nodeId = node.id,
+                status = WorkflowNodeStatus.SKIPPED.name,
+                outputJson = null,
+                error = null,
+                startedAt = now,
+                finishedAt = now,
+            )
+            return true
+        }
+
+        return when (node.type) {
+            NODE_TYPE_MANUAL_TRIGGER -> {
+                workflowRunMapper.completeNodeRun(
+                    runId = runId,
+                    nodeId = node.id,
+                    status = WorkflowNodeStatus.SUCCEEDED.name,
+                    outputJson = null,
+                    error = null,
+                    startedAt = now,
+                    finishedAt = now,
+                )
+                true
+            }
+
+            NODE_TYPE_DEVICE_SHELL -> {
+                dispatchShellNode(runId, node, now)
+                false
+            }
+
+            else -> {
+                workflowRunMapper.completeNodeRun(
+                    runId = runId,
+                    nodeId = node.id,
+                    status = WorkflowNodeStatus.FAILED.name,
+                    outputJson = null,
+                    error = "Unsupported node type: ${node.type}",
+                    startedAt = now,
+                    finishedAt = now,
+                )
+                false
+            }
+        }
+    }
+
+    /**
+     * 解析 `device.shell` 节点配置并通过 [DeviceTaskDispatcher] 下发给在线设备。
+     *
+     * @param runId 运行实例 ID
+     * @param node `device.shell` 节点定义
+     * @param now 当前时间（Unix 秒）
+     */
+    private fun dispatchShellNode(
+        runId: String,
+        node: WorkflowNode,
+        now: Long,
+    ) {
+        val deviceId = (node.config["deviceId"] as? String)?.trim().orEmpty()
+        val script = (node.config["script"] as? String).orEmpty()
+        val timeoutSeconds =
+            (node.config["timeoutSeconds"] as? Number)?.toInt() ?: DeviceTaskDispatcher.DEFAULT_TIMEOUT_SECONDS
+
+        try {
+            require(deviceId.isNotEmpty()) { "deviceId is required for device.shell node" }
+            val task = deviceTaskDispatcher.dispatchShell(deviceId, script, timeoutSeconds)
+            workflowRunMapper.markNodeRunning(
+                runId = runId,
+                nodeId = node.id,
+                taskId = task.taskId,
+                startedAt = now,
+            )
+        } catch (ex: Exception) {
+            log.warn("Failed to dispatch node={} in workflow run={}", node.id, runId, ex)
+            workflowRunMapper.completeNodeRun(
+                runId = runId,
+                nodeId = node.id,
+                status = WorkflowNodeStatus.FAILED.name,
+                outputJson = null,
+                error = ex.message ?: "Failed to dispatch node",
+                startedAt = now,
+                finishedAt = now,
+            )
+        }
+    }
+
+    /**
+     * 使用 Kahn 拓扑排序检测有向图是否存在环。
+     *
+     * @param nodes 节点列表
+     * @param edges 有向边列表
+     * @return 存在环返回 `true`
+     */
+    private fun hasCycle(
+        nodes: List<WorkflowNode>,
+        edges: List<WorkflowEdge>,
+    ): Boolean {
+        val inDegree = nodes.associate { it.id to 0 }.toMutableMap()
+        val outgoing = HashMap<String, MutableList<String>>()
+        for (edge in edges) {
+            inDegree[edge.target] = (inDegree[edge.target] ?: 0) + 1
+            outgoing.computeIfAbsent(edge.source) { ArrayList() }.add(edge.target)
+        }
+
+        val queue = ArrayDeque(inDegree.filterValues { it == 0 }.keys)
+        var visited = 0
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            visited++
+            for (next in outgoing[current].orEmpty()) {
+                val updated = (inDegree[next] ?: 0) - 1
+                inDegree[next] = updated
+                if (updated == 0) {
+                    queue.addLast(next)
+                }
+            }
+        }
+        return visited != nodes.size
+    }
+
+    companion object {
+        private const val NODE_TYPE_MANUAL_TRIGGER = "trigger.manual"
+        private const val NODE_TYPE_DEVICE_SHELL = "device.shell"
+        private val NODE_LIST_TYPE = object : TypeReference<List<WorkflowNode>>() {}
+        private val EDGE_LIST_TYPE = object : TypeReference<List<WorkflowEdge>>() {}
+    }
+}
+
+/**
+ * 工作流运行详情组合模型。
+ *
+ * @property run 运行实例主记录
+ * @property nodeRuns 节点运行记录列表
+ */
+data class WorkflowRunDetail(
+    val run: WorkflowRunRecord,
+    val nodeRuns: List<WorkflowNodeRunRecord>,
+)
