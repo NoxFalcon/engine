@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap
 @Component
 class TalonWebSocketHandler(
     private val deviceRegistry: DeviceRegistry,
+    private val deviceHeartbeatMapper: DeviceHeartbeatMapper,
 ) : AbstractWebSocketHandler() {
     private val log = LoggerFactory.getLogger(javaClass)
     private val activeSessions = ConcurrentHashMap<String, WebSocketSession>()
@@ -79,22 +80,33 @@ class TalonWebSocketHandler(
         }
 
         when (frame.payloadCase) {
-            TalonFrame.PayloadCase.HEARTBEAT -> handleHeartbeat(session, frame)
+            TalonFrame.PayloadCase.HEARTBEAT -> handleHeartbeat(session, publicKey, frame)
             else -> log.debug("Ignored talon frame payload={} from device={}", frame.payloadCase, publicKey)
         }
     }
 
     /**
-     * 处理设备心跳帧并回传 `HeartbeatAck` 确认帧。
+     * 落库设备心跳运行信息并回传 `HeartbeatAck` 确认帧。
      *
      * @param session 当前 WebSocket 会话
+     * @param publicKey 设备唯一标识（规范化后的 Ed25519 公钥）
      * @param request 接收到的心跳帧
      */
     private fun handleHeartbeat(
         session: WebSocketSession,
+        publicKey: String,
         request: TalonFrame,
     ) {
         val now = Instant.now().epochSecond
+        val hb = request.heartbeat
+        deviceHeartbeatMapper.upsert(
+            publicKey = publicKey,
+            os = hb.os.trim(),
+            arch = hb.arch.trim(),
+            agentVersion = hb.agentVersion.trim(),
+            lastSeenAt = now,
+        )
+
         val ack =
             talonFrame {
                 protocolVersion = SUPPORTED_PROTOCOL_VERSION

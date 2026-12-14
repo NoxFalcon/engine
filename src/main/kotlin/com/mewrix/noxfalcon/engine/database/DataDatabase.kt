@@ -56,7 +56,7 @@ class DataDatabaseConfiguration {
             .create()
             .type(HikariDataSource::class.java)
             .apply { properties.driverClassName?.let(::driverClassName) }
-            .url("jdbc:sqlite:$dbPath")
+            .url("jdbc:sqlite:$dbPath?foreign_keys=on")
             .build()
     }
 

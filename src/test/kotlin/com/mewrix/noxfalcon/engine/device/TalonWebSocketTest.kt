@@ -6,6 +6,8 @@ import com.mewrix.noxfalcon.protocol.talon.v1.heartbeat
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -45,6 +47,9 @@ class TalonWebSocketTest {
 
     @Autowired
     lateinit var talonWebSocketHandler: TalonWebSocketHandler
+
+    @Autowired
+    lateinit var deviceHeartbeatMapper: DeviceHeartbeatMapper
 
     private val client = HttpClient.newHttpClient()
 
@@ -143,6 +148,14 @@ class TalonWebSocketTest {
         assertTrue(ackFrame.hasHeartbeatAck())
         assertTrue(ackFrame.heartbeatAck.serverTime > 0)
 
+        // 验证心跳运行信息已落库到 device_heartbeats
+        val recorded = deviceHeartbeatMapper.findByPublicKey(publicKey)
+        assertNotNull(recorded)
+        assertEquals("linux", recorded?.os)
+        assertEquals("amd64", recorded?.arch)
+        assertEquals("0.1.0", recorded?.agentVersion)
+        assertTrue((recorded?.lastSeenAt ?: 0L) > 0)
+
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
         // 等待服务端异步处理关闭帧并清理活跃连接表
         val closeDeadline = System.currentTimeMillis() + 2000
@@ -150,6 +163,10 @@ class TalonWebSocketTest {
             Thread.sleep(20)
         }
         assertFalse(talonWebSocketHandler.isOnline(publicKey))
+
+        // 验证删除设备时外键级联清理心跳记录
+        assertTrue(deviceRegistry.deleteByPublicKey(publicKey))
+        assertNull(deviceHeartbeatMapper.findByPublicKey(publicKey))
     }
 
     companion object {
