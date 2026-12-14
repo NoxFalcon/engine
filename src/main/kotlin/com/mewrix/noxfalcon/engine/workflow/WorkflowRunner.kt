@@ -40,9 +40,13 @@ class WorkflowRunner(
      * 触发指定工作流运行，校验无环后创建运行实例并推进可执行节点。
      *
      * @param workflowId 工作流 ID
+     * @param triggerNodeId 指定触发本次运行的触发器节点 ID（可选；为空时默认激活手动触发器或唯一触发器）
      * @return 运行实例及各节点当前状态
      */
-    fun startRun(workflowId: String): WorkflowRunDetail {
+    fun startRun(
+        workflowId: String,
+        triggerNodeId: String? = null,
+    ): WorkflowRunDetail {
         val workflow =
             workflowMapper.findById(workflowId)
                 ?: throw WorkflowRunException(WorkflowErrorCode.WORKFLOW_NOT_FOUND)
@@ -51,6 +55,12 @@ class WorkflowRunner(
         val edges = objectMapper.readValue(workflow.edgesJson, EDGE_LIST_TYPE)
         if (nodes.isEmpty() || !hasValidTriggerRoots(nodes, edges)) {
             throw WorkflowRunException(WorkflowErrorCode.INVALID_WORKFLOW_REQUEST)
+        }
+        if (triggerNodeId != null) {
+            val matched = nodes.firstOrNull { it.id == triggerNodeId }
+            if (matched == null || !WorkflowNodeTypes.isTrigger(matched.type)) {
+                throw WorkflowRunException(WorkflowErrorCode.INVALID_WORKFLOW_REQUEST)
+            }
         }
         if (hasCycle(nodes, edges)) {
             throw WorkflowRunException(WorkflowErrorCode.WORKFLOW_CYCLE_DETECTED)
@@ -64,12 +74,19 @@ class WorkflowRunner(
             status = WorkflowRunStatus.RUNNING.name,
             startedAt = now,
         )
+        val activeTriggerIds = resolveActiveTriggerIds(nodes, triggerNodeId)
         for ((id, type) in nodes) {
+            val initialStatus =
+                if (WorkflowNodeTypes.isTrigger(type) && !activeTriggerIds.contains(id)) {
+                    WorkflowNodeStatus.SKIPPED.name
+                } else {
+                    WorkflowNodeStatus.PENDING.name
+                }
             workflowRunMapper.insertNodeRun(
                 runId = runId,
                 nodeId = id,
                 nodeType = type,
-                status = WorkflowNodeStatus.PENDING.name,
+                status = initialStatus,
             )
         }
 
@@ -190,13 +207,32 @@ class WorkflowRunner(
                 if (statusByNodeId[node.id] != WorkflowNodeStatus.PENDING.name) {
                     continue
                 }
+                val incomingEdges = incomingByTarget[node.id].orEmpty()
                 val upstreamReady =
-                    incomingByTarget[node.id].orEmpty().all { edge ->
+                    incomingEdges.all { edge ->
                         val upstreamStatus = statusByNodeId[edge.source]
                         upstreamStatus == WorkflowNodeStatus.SUCCEEDED.name ||
                             upstreamStatus == WorkflowNodeStatus.SKIPPED.name
                     }
                 if (!upstreamReady) {
+                    continue
+                }
+
+                // 若非触发器节点的所有前置上游均为 SKIPPED（例如另一条未触发的分支），则当前节点也跳过
+                if (incomingEdges.isNotEmpty() &&
+                    incomingEdges.all { statusByNodeId[it.source] == WorkflowNodeStatus.SKIPPED.name }
+                ) {
+                    val now = Instant.now().epochSecond
+                    workflowRunMapper.completeNodeRun(
+                        runId = runId,
+                        nodeId = node.id,
+                        status = WorkflowNodeStatus.SKIPPED.name,
+                        outputJson = null,
+                        error = null,
+                        startedAt = now,
+                        finishedAt = now,
+                    )
+                    progressed = true
                     continue
                 }
 
@@ -336,6 +372,28 @@ class WorkflowRunner(
                 startedAt = now,
                 finishedAt = now,
             )
+        }
+    }
+
+    private fun resolveActiveTriggerIds(
+        nodes: List<WorkflowNode>,
+        triggerNodeId: String?,
+    ): Set<String> {
+        if (triggerNodeId != null) {
+            return setOf(triggerNodeId)
+        }
+        val triggerNodes = nodes.filter { WorkflowNodeTypes.isTrigger(it.type) }
+        val manualIds =
+            triggerNodes
+                .filter { it.type == WorkflowNodeTypes.TRIGGER_MANUAL && !it.disabled }
+                .mapTo(HashSet()) { it.id }
+        if (manualIds.isNotEmpty()) {
+            return manualIds
+        }
+        return if (triggerNodes.size == 1) {
+            setOf(triggerNodes[0].id)
+        } else {
+            emptySet()
         }
     }
 

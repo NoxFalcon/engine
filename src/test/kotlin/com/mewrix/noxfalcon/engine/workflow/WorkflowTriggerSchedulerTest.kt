@@ -30,6 +30,9 @@ class WorkflowTriggerSchedulerTest {
     @Autowired
     lateinit var objectMapper: ObjectMapper
 
+    @Autowired
+    lateinit var workflowTriggerEngine: WorkflowTriggerEngine
+
     private val client = HttpClient.newHttpClient()
 
     @Test
@@ -59,6 +62,7 @@ class WorkflowTriggerSchedulerTest {
             )
         assertEquals(201, createRes.statusCode(), "body=${createRes.body()}")
         val workflowId = objectMapper.readTree(createRes.body())["data"]["id"].asString()
+        assertEquals(1, workflowTriggerEngine.activeScheduleCount(workflowId))
 
         val runsUri = URI.create("http://localhost:$port/api/v1/workflows/$workflowId/runs")
         val deadline = System.currentTimeMillis() + 5_000L
@@ -93,6 +97,7 @@ class WorkflowTriggerSchedulerTest {
                 HttpResponse.BodyHandlers.ofString(),
             )
         assertEquals(200, deleteRes.statusCode())
+        assertEquals(0, workflowTriggerEngine.activeScheduleCount(workflowId))
     }
 
     private fun loginAsAdmin(): String {
