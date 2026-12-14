@@ -789,6 +789,27 @@ class WorkflowController(
     }
 
     /**
+     * 取消正在运行的工作流实例并向活跃设备任务发送取消指令。
+     *
+     * @param id 工作流唯一标识
+     * @param runId 运行实例 ID
+     * @return 更新后的运行详情，不存在时返回 404
+     */
+    @Operation(summary = "取消工作流运行", description = "需要管理员 Bearer 令牌鉴权；中止运行中的工作流并通知设备终止任务。")
+    @PostMapping("/{id}/runs/{runId}/cancel")
+    fun cancelWorkflowRun(
+        @Parameter(description = "工作流唯一标识")
+        @PathVariable id: String,
+        @Parameter(description = "运行实例唯一标识")
+        @PathVariable runId: String,
+    ): ApiResponse<WorkflowRunDetailResponse> {
+        val detail =
+            workflowRunner.cancelRun(id, runId)
+                ?: return responseFactory.error(WorkflowErrorCode.WORKFLOW_RUN_NOT_FOUND)
+        return responseFactory.ok(toRunDetailResponse(detail))
+    }
+
+    /**
      * 订阅指定工作流的实时执行事件流（SSE），实时推送运行与节点状态变化。
      *
      * @param id 工作流唯一标识

@@ -575,6 +575,53 @@ class WorkflowRunnerTest {
         assertEquals("SUCCEEDED", ifFinalNodes.first { it["nodeId"].asString() == "bTrue" }["status"].asString())
         assertEquals("SKIPPED", ifFinalNodes.first { it["nodeId"].asString() == "bFalse" }["status"].asString())
 
+        // 取消运行测试：触发后立即取消，向设备下发 CancelTaskRequest 并收敛为 CANCELLED
+        val cancelCreateRes =
+            postJson(
+                workflowsUri,
+                mapOf(
+                    "name" to "cancel-flow",
+                    "nodes" to
+                        listOf(
+                            mapOf("id" to "t1", "type" to "trigger.manual", "label" to "Start"),
+                            mapOf(
+                                "id" to "s1",
+                                "type" to "device.shell",
+                                "config" to mapOf("deviceId" to deviceKey, "script" to "sleep 30"),
+                            ),
+                        ),
+                    "edges" to listOf(mapOf("id" to "e1", "source" to "t1", "target" to "s1")),
+                ),
+                adminToken,
+            )
+        assertEquals(201, cancelCreateRes.statusCode())
+        val cancelFlowId = objectMapper.readTree(cancelCreateRes.body())["data"]["id"].asString()
+        val cancelStartRes =
+            postJson(
+                URI.create("http://localhost:$port/api/v1/workflows/$cancelFlowId/runs"),
+                emptyMap<String, Any>(),
+                adminToken,
+            )
+        assertEquals(201, cancelStartRes.statusCode())
+        val cancelRunId = objectMapper.readTree(cancelStartRes.body())["data"]["runId"].asString()
+        val execReqFrame = TalonFrame.parseFrom(requireNotNull(shellRequests.poll(3, TimeUnit.SECONDS)))
+        assertTrue(execReqFrame.hasExecuteShellRequest())
+
+        val cancelRes =
+            postJson(
+                URI.create("http://localhost:$port/api/v1/workflows/$cancelFlowId/runs/$cancelRunId/cancel"),
+                emptyMap<String, Any>(),
+                adminToken,
+            )
+        assertEquals(200, cancelRes.statusCode())
+        val cancelData = objectMapper.readTree(cancelRes.body())["data"]
+        assertEquals("CANCELLED", cancelData["status"].asString())
+        assertEquals("CANCELLED", cancelData["nodes"].first { it["nodeId"].asString() == "s1" }["status"].asString())
+
+        val cancelWsFrame = TalonFrame.parseFrom(requireNotNull(shellRequests.poll(3, TimeUnit.SECONDS)))
+        assertTrue(cancelWsFrame.hasCancelTaskRequest())
+        assertEquals(execReqFrame.executeShellRequest.taskId, cancelWsFrame.cancelTaskRequest.taskId)
+
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
     }
 

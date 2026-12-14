@@ -12,6 +12,7 @@ enum class WorkflowRunStatus {
     RUNNING,
     SUCCEEDED,
     FAILED,
+    CANCELLED,
 }
 
 /**
@@ -23,6 +24,7 @@ enum class WorkflowNodeStatus {
     SUCCEEDED,
     FAILED,
     SKIPPED,
+    CANCELLED,
 }
 
 /**

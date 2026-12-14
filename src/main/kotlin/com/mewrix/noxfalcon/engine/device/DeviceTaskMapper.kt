@@ -13,6 +13,7 @@ enum class DeviceTaskStatus {
     DISPATCHED,
     SUCCEEDED,
     FAILED,
+    CANCELLED,
 }
 
 /**

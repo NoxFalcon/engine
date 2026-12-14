@@ -135,6 +135,102 @@ class WorkflowRunner(
     }
 
     /**
+     * 取消正在运行的工作流实例，向活跃设备任务下发取消指令并将未完成节点收敛为终态。
+     *
+     * @param workflowId 工作流 ID
+     * @param runId 运行实例 ID
+     * @return 更新后的运行详情，不存在或归属不匹配时返回 `null`
+     */
+    fun cancelRun(
+        workflowId: String,
+        runId: String,
+    ): WorkflowRunDetail? {
+        val lock = runLocks.computeIfAbsent(runId) { ReentrantLock() }
+        lock.withLock {
+            val run = workflowRunMapper.findRunById(runId) ?: return null
+            if (run.workflowId != workflowId) {
+                return null
+            }
+            if (run.finishedAt != null) {
+                return WorkflowRunDetail(run = run, nodeRuns = workflowRunMapper.listNodeRuns(runId))
+            }
+
+            val now = Instant.now().epochSecond
+            val cancelError = "Cancelled by user"
+            val nodeRuns = workflowRunMapper.listNodeRuns(runId)
+            for (nodeRun in nodeRuns) {
+                when (nodeRun.status) {
+                    WorkflowNodeStatus.RUNNING.name -> {
+                        if (!nodeRun.taskId.isNullOrBlank()) {
+                            deviceTaskDispatcher.cancelTask(nodeRun.taskId)
+                        }
+                        workflowRunMapper.completeNodeRun(
+                            runId = runId,
+                            nodeId = nodeRun.nodeId,
+                            status = WorkflowNodeStatus.CANCELLED.name,
+                            outputJson = nodeRun.outputJson,
+                            error = cancelError,
+                            startedAt = nodeRun.startedAt ?: now,
+                            finishedAt = now,
+                        )
+                        publishNodeEvent(
+                            workflowId = workflowId,
+                            runId = runId,
+                            nodeId = nodeRun.nodeId,
+                            nodeType = nodeRun.nodeType,
+                            taskId = nodeRun.taskId,
+                            status = WorkflowNodeStatus.CANCELLED.name,
+                            error = cancelError,
+                            startedAt = nodeRun.startedAt ?: now,
+                            finishedAt = now,
+                        )
+                    }
+
+                    WorkflowNodeStatus.PENDING.name -> {
+                        workflowRunMapper.completeNodeRun(
+                            runId = runId,
+                            nodeId = nodeRun.nodeId,
+                            status = WorkflowNodeStatus.SKIPPED.name,
+                            outputJson = null,
+                            error = null,
+                            startedAt = now,
+                            finishedAt = now,
+                        )
+                        publishNodeEvent(
+                            workflowId = workflowId,
+                            runId = runId,
+                            nodeId = nodeRun.nodeId,
+                            nodeType = nodeRun.nodeType,
+                            status = WorkflowNodeStatus.SKIPPED.name,
+                            startedAt = now,
+                            finishedAt = now,
+                        )
+                    }
+                }
+            }
+
+            workflowRunMapper.completeRun(
+                runId = runId,
+                status = WorkflowRunStatus.CANCELLED.name,
+                error = cancelError,
+                finishedAt = now,
+            )
+            eventPublisher.publishEvent(
+                WorkflowRunEvent(
+                    type = WorkflowRunEventType.RUN_COMPLETED,
+                    workflowId = workflowId,
+                    runId = runId,
+                    status = WorkflowRunStatus.CANCELLED.name,
+                    error = cancelError,
+                    finishedAt = now,
+                ),
+            )
+            runLocks.remove(runId)
+            return requireNotNull(getRunDetail(workflowId, runId))
+        }
+    }
+
+    /**
      * 监听设备任务增量输出块事件，映射为工作流节点增量日志事件并实时推送。
      *
      * @param event 设备任务增量输出事件
@@ -176,6 +272,10 @@ class WorkflowRunner(
 
         val lock = runLocks.computeIfAbsent(run.runId) { ReentrantLock() }
         lock.withLock {
+            val latestRun = workflowRunMapper.findRunById(run.runId) ?: return
+            if (latestRun.finishedAt != null) {
+                return
+            }
             val status =
                 if (task.status == DeviceTaskStatus.SUCCEEDED.name) {
                     WorkflowNodeStatus.SUCCEEDED.name

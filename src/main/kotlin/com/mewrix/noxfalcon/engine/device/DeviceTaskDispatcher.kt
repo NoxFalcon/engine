@@ -1,5 +1,6 @@
 package com.mewrix.noxfalcon.engine.device
 
+import com.mewrix.noxfalcon.protocol.talon.v1.cancelTaskRequest
 import com.mewrix.noxfalcon.protocol.talon.v1.executeShellRequest
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
 import org.springframework.stereotype.Component
@@ -78,6 +79,37 @@ class DeviceTaskDispatcher(
 
         deviceTaskMapper.updateStatus(taskId, DeviceTaskStatus.DISPATCHED.name)
         return requireNotNull(deviceTaskMapper.findByTaskId(taskId))
+    }
+
+    /**
+     * 向目标设备发送取消指令并尝试将未完成的任务标记为 `CANCELLED`。
+     *
+     * @param taskId 待取消的任务 ID
+     * @return 成功下发取消帧返回 `true`
+     */
+    fun cancelTask(taskId: String): Boolean {
+        val existing = deviceTaskMapper.findByTaskId(taskId) ?: return false
+        val now = Instant.now().epochSecond
+        deviceTaskMapper.completeTask(
+            taskId = taskId,
+            status = DeviceTaskStatus.CANCELLED.name,
+            exitCode = null,
+            stdout = null,
+            stderr = null,
+            error = "Cancelled by user",
+            finishedAt = now,
+        )
+        val frame =
+            talonFrame {
+                protocolVersion = TalonWebSocketHandler.SUPPORTED_PROTOCOL_VERSION
+                id = "$taskId-cancel"
+                timestamp = now
+                cancelTaskRequest =
+                    cancelTaskRequest {
+                        this.taskId = taskId
+                    }
+            }
+        return talonWebSocketHandler.sendFrame(existing.devicePublicKey, frame)
     }
 
     companion object {
