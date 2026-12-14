@@ -240,6 +240,23 @@ class TalonWebSocketTest {
         assertEquals(0, completed?.exitCode)
         assertEquals(largeStdout, completed?.stdout)
 
+        // 验证管理员查询设备最近任务接口返回已落库的任务记录
+        val tasksRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(URI.create("http://localhost:$port/api/v1/devices/$publicKey/tasks"))
+                    .header("Authorization", "Bearer $adminToken")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, tasksRes.statusCode())
+        val tasksData = objectMapper.readTree(tasksRes.body())["data"]
+        assertEquals(1, tasksData.size())
+        assertEquals(dispatched.taskId, tasksData[0]["taskId"].asString())
+        assertEquals(DeviceTaskStatus.SUCCEEDED.name, tasksData[0]["status"].asString())
+        assertEquals(0, tasksData[0]["exitCode"].asInt())
+
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
         // 等待服务端异步处理关闭帧并清理活跃连接表
         val closeDeadline = System.currentTimeMillis() + 2000

@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
 /**
@@ -124,6 +125,38 @@ data class RenameDeviceRequest(
 )
 
 /**
+ * 设备最近执行任务摘要响应载荷。
+ *
+ * @property taskId 任务唯一标识
+ * @property action 动作类型（如 `shell`）
+ * @property script 脚本内容
+ * @property status 任务状态
+ * @property exitCode 进程退出码（可选）
+ * @property error 错误信息（可选）
+ * @property createdAt 创建时间（Unix 秒）
+ * @property finishedAt 完成时间（Unix 秒，可选）
+ */
+@Schema(description = "设备最近执行任务摘要")
+data class DeviceTaskSummaryResponse(
+    @field:Schema(description = "任务唯一标识")
+    val taskId: String,
+    @field:Schema(description = "动作类型", example = "shell")
+    val action: String,
+    @field:Schema(description = "执行的脚本文本")
+    val script: String,
+    @field:Schema(description = "任务状态", example = "SUCCEEDED")
+    val status: String,
+    @field:Schema(description = "进程退出码", nullable = true)
+    val exitCode: Int?,
+    @field:Schema(description = "错误信息", nullable = true)
+    val error: String?,
+    @field:Schema(description = "创建时间（Unix 秒级时间戳）")
+    val createdAt: Long,
+    @field:Schema(description = "完成时间（Unix 秒级时间戳）", nullable = true)
+    val finishedAt: Long?,
+)
+
+/**
  * 设备接入与管理 REST 接口控制器。
  */
 @Tag(name = "Device", description = "设备注册与管理接口")
@@ -133,6 +166,7 @@ class DeviceController(
     private val enrollmentTokenManager: EnrollmentTokenManager,
     private val deviceRegistry: DeviceRegistry,
     private val deviceHeartbeatMapper: DeviceHeartbeatMapper,
+    private val deviceTaskMapper: DeviceTaskMapper,
     private val talonWebSocketHandler: TalonWebSocketHandler,
     private val responseFactory: ApiResponseFactory,
 ) {
@@ -201,6 +235,48 @@ class DeviceController(
                 lastSeenAt = heartbeat?.lastSeenAt,
             ),
         )
+    }
+
+    /**
+     * 按设备唯一标识查询该设备最近执行的任务记录。
+     *
+     * @param id 设备唯一标识
+     * @param limit 返回条数上限（默认 20，最大 100）
+     * @return 设备任务摘要列表，设备不存在时返回 404
+     */
+    @Operation(
+        summary = "查询设备最近执行任务",
+        description = "需要管理员 Bearer 令牌鉴权；按创建时间倒序返回指定设备最近执行的任务记录。",
+        security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
+    )
+    @GetMapping("/{id}/tasks")
+    fun listDeviceTasks(
+        @Parameter(description = "设备唯一标识（Base64URL 无填充 Ed25519 公钥）")
+        @PathVariable id: String,
+        @Parameter(description = "返回条数上限，默认 20，最大 100")
+        @RequestParam(required = false) limit: Int?,
+    ): ApiResponse<List<DeviceTaskSummaryResponse>> {
+        val normalizedKey =
+            deviceRegistry.normalizeEd25519PublicKey(id)
+                ?: return responseFactory.error(DeviceErrorCode.DEVICE_NOT_FOUND)
+        deviceRegistry.findByPublicKey(normalizedKey)
+            ?: return responseFactory.error(DeviceErrorCode.DEVICE_NOT_FOUND)
+
+        val effectiveLimit = (limit ?: DEFAULT_TASKS_LIMIT).coerceIn(1, MAX_TASKS_LIMIT)
+        val tasks =
+            deviceTaskMapper.listRecentByDevicePublicKey(normalizedKey, effectiveLimit).map {
+                DeviceTaskSummaryResponse(
+                    taskId = it.taskId,
+                    action = it.action,
+                    script = it.script,
+                    status = it.status,
+                    exitCode = it.exitCode,
+                    error = it.error,
+                    createdAt = it.createdAt,
+                    finishedAt = it.finishedAt,
+                )
+            }
+        return responseFactory.ok(tasks)
     }
 
     /**
@@ -295,5 +371,7 @@ class DeviceController(
 
     companion object {
         private const val MAX_DEVICE_NAME_LENGTH = 128
+        private const val DEFAULT_TASKS_LIMIT = 20
+        private const val MAX_TASKS_LIMIT = 100
     }
 }

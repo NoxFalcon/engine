@@ -119,6 +119,28 @@ interface DeviceTaskMapper {
     ): List<DeviceTaskRecord>
 
     /**
+     * 按设备公钥查询最近执行的任务列表（按创建时间倒序，限制返回条数）。
+     *
+     * @param devicePublicKey 目标设备公钥
+     * @param limit 返回条数上限
+     * @return 任务列表
+     */
+    @Select(
+        """
+        SELECT task_id, device_public_key, action, script, timeout_seconds, status,
+               exit_code, stdout, stderr, error, created_at, finished_at
+        FROM device_tasks
+        WHERE device_public_key = #{devicePublicKey}
+        ORDER BY created_at DESC, rowid DESC
+        LIMIT #{limit}
+        """,
+    )
+    fun listRecentByDevicePublicKey(
+        @Param("devicePublicKey") devicePublicKey: String,
+        @Param("limit") limit: Int,
+    ): List<DeviceTaskRecord>
+
+    /**
      * 更新任务状态（如从 `PENDING` 推进到 `DISPATCHED`）。
      *
      * @param taskId 任务唯一标识
