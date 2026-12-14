@@ -210,6 +210,7 @@ class TalonWebSocketTest {
         assertEquals("echo hello", dispatchedFrame.executeShellRequest.script)
         assertEquals(30, dispatchedFrame.executeShellRequest.timeoutSeconds)
 
+        val largeStdout = "x".repeat(65 * 1024) + "\n"
         val resultFrame =
             talonFrame {
                 protocolVersion = 1
@@ -219,7 +220,7 @@ class TalonWebSocketTest {
                     executeShellResult {
                         taskId = dispatched.taskId
                         exitCode = 0
-                        stdout = "hello\n"
+                        stdout = largeStdout
                         stderr = ""
                         error = ""
                         finishedAt = Instant.now().epochSecond
@@ -237,7 +238,7 @@ class TalonWebSocketTest {
         assertNotNull(completed)
         assertEquals(DeviceTaskStatus.SUCCEEDED.name, completed?.status)
         assertEquals(0, completed?.exitCode)
-        assertEquals("hello\n", completed?.stdout)
+        assertEquals(largeStdout, completed?.stdout)
 
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
         // 等待服务端异步处理关闭帧并清理活跃连接表

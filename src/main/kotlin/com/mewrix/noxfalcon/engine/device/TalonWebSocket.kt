@@ -7,6 +7,7 @@ import com.mewrix.noxfalcon.protocol.talon.v1.heartbeatAck
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.stereotype.Component
 import org.springframework.web.socket.BinaryMessage
@@ -16,6 +17,7 @@ import org.springframework.web.socket.config.annotation.EnableWebSocket
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 import org.springframework.web.socket.handler.AbstractWebSocketHandler
+import org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
@@ -330,5 +332,22 @@ class TalonWebSocketConfiguration(
         registry
             .addHandler(talonWebSocketHandler, TalonWebSocketHandler.WS_PATH)
             .setAllowedOrigins("*")
+    }
+
+    /**
+     * 调大 WebSocket 二进制与文本消息缓冲区上限，避免大体积脚本输出触发 `1009 MESSAGE_TOO_BIG` 断连。
+     *
+     * @return Servlet WebSocket 容器配置 Bean
+     */
+    @Bean
+    fun createWebSocketContainer(): ServletServerContainerFactoryBean =
+        ServletServerContainerFactoryBean().apply {
+            setMaxBinaryMessageBufferSize(MAX_BINARY_MESSAGE_BUFFER_BYTES)
+            setMaxTextMessageBufferSize(MAX_TEXT_MESSAGE_BUFFER_BYTES)
+        }
+
+    companion object {
+        const val MAX_BINARY_MESSAGE_BUFFER_BYTES = 10 * 1024 * 1024
+        const val MAX_TEXT_MESSAGE_BUFFER_BYTES = 1024 * 1024
     }
 }
