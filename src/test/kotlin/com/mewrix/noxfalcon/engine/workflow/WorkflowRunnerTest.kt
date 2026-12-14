@@ -447,6 +447,134 @@ class WorkflowRunnerTest {
         }
         assertEquals("SUCCEEDED", chainStatus)
 
+        // 条件分支测试：t1 -> s1 -> ifNode -> (true: branchTrue, false: branchFalse)
+        val ifCreateRes =
+            postJson(
+                workflowsUri,
+                mapOf(
+                    "name" to "if-branch-flow",
+                    "nodes" to
+                        listOf(
+                            mapOf("id" to "t1", "type" to "trigger.manual", "label" to "Start"),
+                            mapOf(
+                                "id" to "s1",
+                                "type" to "device.shell",
+                                "config" to mapOf("deviceId" to deviceKey, "script" to "echo ok"),
+                            ),
+                            mapOf(
+                                "id" to "if1",
+                                "type" to "logic.if",
+                                "config" to
+                                    mapOf(
+                                        "left" to "{{ \$input.stdout }}",
+                                        "operator" to "contains",
+                                        "right" to "MATCH_ME",
+                                    ),
+                            ),
+                            mapOf(
+                                "id" to "bTrue",
+                                "type" to "device.shell",
+                                "config" to mapOf("deviceId" to deviceKey, "script" to "echo true-branch"),
+                            ),
+                            mapOf(
+                                "id" to "bFalse",
+                                "type" to "device.shell",
+                                "config" to mapOf("deviceId" to deviceKey, "script" to "echo false-branch"),
+                            ),
+                        ),
+                    "edges" to
+                        listOf(
+                            mapOf("id" to "e1", "source" to "t1", "target" to "s1"),
+                            mapOf("id" to "e2", "source" to "s1", "target" to "if1"),
+                            mapOf("id" to "e3", "source" to "if1", "target" to "bTrue", "sourceHandle" to "true"),
+                            mapOf("id" to "e4", "source" to "if1", "target" to "bFalse", "sourceHandle" to "false"),
+                        ),
+                ),
+                adminToken,
+            )
+        assertEquals(201, ifCreateRes.statusCode())
+        val ifFlowId = objectMapper.readTree(ifCreateRes.body())["data"]["id"].asString()
+        val ifRunRes =
+            postJson(
+                URI.create("http://localhost:$port/api/v1/workflows/$ifFlowId/runs"),
+                emptyMap<String, Any>(),
+                adminToken,
+            )
+        assertEquals(201, ifRunRes.statusCode())
+        val ifRunId = objectMapper.readTree(ifRunRes.body())["data"]["runId"].asString()
+
+        val ifS1Frame = TalonFrame.parseFrom(requireNotNull(shellRequests.poll(3, TimeUnit.SECONDS)))
+        val ifS1TaskId = ifS1Frame.executeShellRequest.taskId
+        ws
+            .sendBinary(
+                ByteBuffer.wrap(
+                    talonFrame {
+                        protocolVersion = 1
+                        id = ifS1TaskId
+                        this.timestamp = Instant.now().epochSecond
+                        executeShellResult =
+                            executeShellResult {
+                                this.taskId = ifS1TaskId
+                                exitCode = 0
+                                stdout = "hello MATCH_ME world\n"
+                                stderr = ""
+                                error = ""
+                                finishedAt = Instant.now().epochSecond
+                            }
+                    }.toByteArray(),
+                ),
+                true,
+            ).join()
+
+        val bTrueFrame = TalonFrame.parseFrom(requireNotNull(shellRequests.poll(3, TimeUnit.SECONDS)))
+        assertEquals("echo true-branch", bTrueFrame.executeShellRequest.script)
+        val bTrueTaskId = bTrueFrame.executeShellRequest.taskId
+        ws
+            .sendBinary(
+                ByteBuffer.wrap(
+                    talonFrame {
+                        protocolVersion = 1
+                        id = bTrueTaskId
+                        this.timestamp = Instant.now().epochSecond
+                        executeShellResult =
+                            executeShellResult {
+                                this.taskId = bTrueTaskId
+                                exitCode = 0
+                                stdout = "true-branch\n"
+                                stderr = ""
+                                error = ""
+                                finishedAt = Instant.now().epochSecond
+                            }
+                    }.toByteArray(),
+                ),
+                true,
+            ).join()
+
+        val ifDetailUri = URI.create("http://localhost:$port/api/v1/workflows/$ifFlowId/runs/$ifRunId")
+        val ifDeadline = System.currentTimeMillis() + 3000
+        var ifFinalBody = ""
+        while (System.currentTimeMillis() < ifDeadline) {
+            val res =
+                client.send(
+                    HttpRequest
+                        .newBuilder(ifDetailUri)
+                        .header("Authorization", "Bearer $adminToken")
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+            ifFinalBody = res.body()
+            if (objectMapper.readTree(ifFinalBody)["data"]["status"].asString() == "SUCCEEDED") {
+                break
+            }
+            Thread.sleep(20)
+        }
+        val ifFinalNodes = objectMapper.readTree(ifFinalBody)["data"]["nodes"]
+        assertEquals("SUCCEEDED", ifFinalNodes.first { it["nodeId"].asString() == "if1" }["status"].asString())
+        assertEquals("true", ifFinalNodes.first { it["nodeId"].asString() == "if1" }["output"]["branch"].asString())
+        assertEquals("SUCCEEDED", ifFinalNodes.first { it["nodeId"].asString() == "bTrue" }["status"].asString())
+        assertEquals("SKIPPED", ifFinalNodes.first { it["nodeId"].asString() == "bFalse" }["status"].asString())
+
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
     }
 

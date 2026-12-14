@@ -31,6 +31,7 @@ object WorkflowNodeTypes {
     const val TRIGGER_MANUAL = "trigger.manual"
     const val TRIGGER_SCHEDULE = "trigger.schedule"
     const val DEVICE_SHELL = "device.shell"
+    const val LOGIC_IF = "logic.if"
 
     /** 当前支持的触发器类型集合（手动、定时）。 */
     val TRIGGER_TYPES = setOf(TRIGGER_MANUAL, TRIGGER_SCHEDULE)

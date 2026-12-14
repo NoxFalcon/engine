@@ -371,13 +371,16 @@ class WorkflowControllerTest {
             )
         assertEquals(200, nodeTypesRes.statusCode())
         val nodeTypes = objectMapper.readTree(nodeTypesRes.body())["data"]
-        assertEquals(3, nodeTypes.size())
+        assertEquals(4, nodeTypes.size())
         assertEquals("trigger.manual", nodeTypes[0]["type"].asString())
         assertEquals("TRIGGER", nodeTypes[0]["kind"].asString())
         assertEquals("trigger.schedule", nodeTypes[1]["type"].asString())
         assertEquals("device.shell", nodeTypes[2]["type"].asString())
         assertEquals("ACTION", nodeTypes[2]["kind"].asString())
         assertEquals("设备 Shell 执行", nodeTypes[2]["displayName"].asString())
+        assertEquals("logic.if", nodeTypes[3]["type"].asString())
+        assertEquals("true", nodeTypes[3]["outputs"][0].asString())
+        assertEquals("false", nodeTypes[3]["outputs"][1].asString())
 
         // 存在未连接到触发器的独立执行节点返回 400
         val orphanActionRes =

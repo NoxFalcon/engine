@@ -278,9 +278,9 @@ class WorkflowRunner(
                     continue
                 }
 
-                // 若非触发器节点的所有前置上游均为 SKIPPED（例如另一条未触发的分支），则当前节点也跳过
+                // 若非触发器节点的所有前置连线均被跳过（含未激活触发器或未命中的条件分支），则当前节点也跳过
                 if (incomingEdges.isNotEmpty() &&
-                    incomingEdges.all { statusByNodeId[it.source] == WorkflowNodeStatus.SKIPPED.name }
+                    incomingEdges.all { isEdgeSkipped(it, statusByNodeId, nodeRunsById) }
                 ) {
                     val now = Instant.now().epochSecond
                     workflowRunMapper.completeNodeRun(
@@ -433,6 +433,11 @@ class WorkflowRunner(
                 false
             }
 
+            WorkflowNodeTypes.LOGIC_IF -> {
+                executeIfNode(workflowId, runId, node, incomingEdges, nodeRunsById, now)
+                true
+            }
+
             else -> {
                 val error = "Unsupported node type: ${node.type}"
                 workflowRunMapper.completeNodeRun(
@@ -523,6 +528,153 @@ class WorkflowRunner(
                 finishedAt = now,
             )
         }
+    }
+
+    /**
+     * 计算 `logic.if` 条件分支节点并回写命中的分支结果（`branch`: `"true"` / `"false"`）。
+     *
+     * @param workflowId 所属工作流 ID
+     * @param runId 运行实例 ID
+     * @param node `logic.if` 节点定义
+     * @param incomingEdges 上游连线列表
+     * @param nodeRunsById 当前运行各节点记录
+     * @param now 当前时间（Unix 秒）
+     */
+    private fun executeIfNode(
+        workflowId: String,
+        runId: String,
+        node: WorkflowNode,
+        incomingEdges: List<WorkflowEdge>,
+        nodeRunsById: Map<String, WorkflowNodeRunRecord>,
+        now: Long,
+    ) {
+        val rawLeft = (node.config["left"] as? String)?.ifBlank { "{{ \$input.exitCode }}" } ?: "{{ \$input.exitCode }}"
+        val operator = (node.config["operator"] as? String)?.trim()?.ifEmpty { "equals" } ?: "equals"
+        val rawRight = (node.config["right"] as? String) ?: "0"
+
+        val left = resolveNodeExpressions(rawLeft, incomingEdges, nodeRunsById)
+        val right = resolveNodeExpressions(rawRight, incomingEdges, nodeRunsById)
+
+        val matched =
+            try {
+                when (operator) {
+                    "equals" -> {
+                        left == right
+                    }
+
+                    "not_equals" -> {
+                        left != right
+                    }
+
+                    "contains" -> {
+                        left.contains(right)
+                    }
+
+                    "not_contains" -> {
+                        !left.contains(right)
+                    }
+
+                    "regex" -> {
+                        Regex(right).containsMatchIn(left)
+                    }
+
+                    "gt" -> {
+                        val l = left.toDoubleOrNull()
+                        val r = right.toDoubleOrNull()
+                        l != null && r != null && l > r
+                    }
+
+                    "lt" -> {
+                        val l = left.toDoubleOrNull()
+                        val r = right.toDoubleOrNull()
+                        l != null && r != null && l < r
+                    }
+
+                    else -> {
+                        throw IllegalArgumentException("Unsupported if operator: $operator")
+                    }
+                }
+            } catch (ex: Exception) {
+                val error = ex.message ?: "Failed to evaluate condition"
+                workflowRunMapper.completeNodeRun(
+                    runId = runId,
+                    nodeId = node.id,
+                    status = WorkflowNodeStatus.FAILED.name,
+                    outputJson = null,
+                    error = error,
+                    startedAt = now,
+                    finishedAt = now,
+                )
+                publishNodeEvent(
+                    workflowId = workflowId,
+                    runId = runId,
+                    nodeId = node.id,
+                    nodeType = node.type,
+                    status = WorkflowNodeStatus.FAILED.name,
+                    error = error,
+                    startedAt = now,
+                    finishedAt = now,
+                )
+                return
+            }
+
+        val branch = if (matched) "true" else "false"
+        val output =
+            mapOf(
+                "matched" to matched,
+                "branch" to branch,
+                "left" to left,
+                "operator" to operator,
+                "right" to right,
+            )
+        val outputJson = objectMapper.writeValueAsString(output)
+        workflowRunMapper.completeNodeRun(
+            runId = runId,
+            nodeId = node.id,
+            status = WorkflowNodeStatus.SUCCEEDED.name,
+            outputJson = outputJson,
+            error = null,
+            startedAt = now,
+            finishedAt = now,
+        )
+        publishNodeEvent(
+            workflowId = workflowId,
+            runId = runId,
+            nodeId = node.id,
+            nodeType = node.type,
+            status = WorkflowNodeStatus.SUCCEEDED.name,
+            output = output,
+            startedAt = now,
+            finishedAt = now,
+        )
+    }
+
+    private fun isEdgeSkipped(
+        edge: WorkflowEdge,
+        statusByNodeId: Map<String, String>,
+        nodeRunsById: Map<String, WorkflowNodeRunRecord>,
+    ): Boolean {
+        val sourceStatus = statusByNodeId[edge.source]
+        if (sourceStatus == WorkflowNodeStatus.SKIPPED.name) {
+            return true
+        }
+        if (sourceStatus != WorkflowNodeStatus.SUCCEEDED.name) {
+            return false
+        }
+        val sourceRun = nodeRunsById[edge.source] ?: return false
+        if (sourceRun.nodeType != WorkflowNodeTypes.LOGIC_IF) {
+            return false
+        }
+        val handle = edge.sourceHandle?.trim()?.lowercase()
+        if (handle != "true" && handle != "false") {
+            return false
+        }
+        val json = sourceRun.outputJson ?: return false
+        val branch =
+            runCatching { objectMapper.readValue(json, OUTPUT_MAP_TYPE)["branch"] as? String }
+                .getOrNull()
+                ?.lowercase()
+        return branch != null && handle != branch
     }
 
     /**

@@ -464,6 +464,44 @@ class WorkflowController(
                             ),
                         ),
                 ),
+                WorkflowNodeTypeDescriptor(
+                    type = WorkflowNodeTypes.LOGIC_IF,
+                    kind = WorkflowNodeKind.ACTION,
+                    typeVersion = 1,
+                    displayName = i18n.getMessage("workflow.node_type.logic_if.name"),
+                    description = i18n.getMessage("workflow.node_type.logic_if.desc"),
+                    inputs = listOf(DEFAULT_HANDLE),
+                    outputs = listOf("true", "false"),
+                    properties =
+                        listOf(
+                            WorkflowNodePropertySchema(
+                                name = "left",
+                                label = i18n.getMessage("workflow.node_prop.if_left.label"),
+                                type = "string",
+                                required = true,
+                                defaultValue = "{{ \$input.exitCode }}",
+                                description = i18n.getMessage("workflow.node_prop.if_left.desc"),
+                                placeholder = "{{ \$input.exitCode }}",
+                            ),
+                            WorkflowNodePropertySchema(
+                                name = "operator",
+                                label = i18n.getMessage("workflow.node_prop.if_operator.label"),
+                                type = "string",
+                                required = true,
+                                defaultValue = "equals",
+                                description = i18n.getMessage("workflow.node_prop.if_operator.desc"),
+                            ),
+                            WorkflowNodePropertySchema(
+                                name = "right",
+                                label = i18n.getMessage("workflow.node_prop.if_right.label"),
+                                type = "string",
+                                required = false,
+                                defaultValue = "0",
+                                description = i18n.getMessage("workflow.node_prop.if_right.desc"),
+                                placeholder = "0",
+                            ),
+                        ),
+                ),
             ),
         )
 
@@ -803,6 +841,9 @@ class WorkflowController(
             if (node.type.startsWith("trigger.") && !workflowTriggerEngine.validateTriggerNode(node)) {
                 return false
             }
+            if (node.type == WorkflowNodeTypes.LOGIC_IF && !isValidIfNode(node)) {
+                return false
+            }
             if (WorkflowNodeTypes.isTrigger(node.type)) {
                 triggerIds.add(nodeId)
             }
@@ -854,6 +895,26 @@ class WorkflowController(
     }
 
     /**
+     * 校验 `logic.if` 条件分支节点的操作符与正则表达式合法性。
+     *
+     * @param node 条件分支节点定义
+     * @return 校验通过返回 `true`
+     */
+    private fun isValidIfNode(node: WorkflowNode): Boolean {
+        val operator = (node.config["operator"] as? String)?.trim()?.ifEmpty { "equals" } ?: "equals"
+        if (!SUPPORTED_IF_OPERATORS.contains(operator)) {
+            return false
+        }
+        if (operator == "regex") {
+            val pattern = (node.config["right"] as? String).orEmpty()
+            if (runCatching { Regex(pattern) }.isFailure) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
      * 将数据库记录反序列化为工作流详情响应。
      *
      * @param record 数据库工作流记录
@@ -902,6 +963,8 @@ class WorkflowController(
         private const val DEFAULT_HANDLE = "default"
         private const val DEFAULT_RUNS_LIMIT = 50
         private const val MAX_RUNS_LIMIT = 200
+        private val SUPPORTED_IF_OPERATORS =
+            setOf("equals", "not_equals", "contains", "not_contains", "regex", "gt", "lt")
         private val NODE_LIST_TYPE = object : TypeReference<List<WorkflowNode>>() {}
         private val EDGE_LIST_TYPE = object : TypeReference<List<WorkflowEdge>>() {}
         private val OUTPUT_MAP_TYPE = object : TypeReference<Map<String, Any?>>() {}
