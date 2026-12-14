@@ -11,7 +11,8 @@
     - `trigger.manual`（`ManualTriggerHandler`）：手动触发起点节点。
     - `trigger.schedule`（`ScheduleTriggerHandler`）：定时触发起点节点，需在 `config` 中配置合法的 Spring 6 位 Cron 表达式 `cron` 及可选 `timezone`（`ZoneId`）。
   - `ACTION` 类：
-    - `device.shell`：设备 Shell 执行节点，通过 `config` 指定 `deviceId`、`script` 与可选 `timeoutSeconds`，由 `WorkflowRunner` 调用内部 `DeviceTaskDispatcher.dispatchShell` 向目标在线设备下发任务。
+    - `device.shell`：设备 Shell 执行节点，通过 `config` 指定 `deviceId`、`script`（支持 `{{ $input.<field> }}` 与 `{{ $nodes.<nodeId>.<field> }}` 上下文变量插值）与可选 `timeoutSeconds`，由 `WorkflowRunner` 调用内部 `DeviceTaskDispatcher.dispatchShell` 向目标在线设备下发任务。
+    - `logic.if`：条件分支节点，拥有 `"true"` 与 `"false"` 两个输出端口；通过 `config` 配置 `left`（支持模板表达式）、`operator`（`equals`、`not_equals`、`contains`、`not_contains`、`regex`、`gt`、`lt`）与 `right`，命中对应分支继续执行，未命中分支及专属下游节点自动标记为 `SKIPPED`。
 - **节点禁用（`disabled`）**：任意节点可标记 `disabled = true`。定时触发器禁用后不会注册 Cron 调度；执行阶段遇到禁用节点直接记为 `SKIPPED`。
 
 ## 2. 事件驱动 DAG 执行流程
@@ -44,6 +45,7 @@ sequenceDiagram
 
 - **触发器调度引擎（`WorkflowTriggerEngine`）**：通过 `WorkflowTriggerHandler` SPI 统一管理触发器校验、应用就绪全量加载（`ApplicationReadyEvent`）、工作流增删改与 `active` 开关热同步、以及停机释放；当工作流 `active = false` 时注销全部定时触发器（不影响手动测试触发）。`ScheduleTriggerHandler` 使用独立的 4 线程 `ThreadPoolTaskScheduler`（`workflow-trigger-`）调度 Cron 任务，与系统定时清理池隔离。
 - **SSE 实时事件流（`WorkflowRunEventBroadcaster`）**：通过 `GET /api/v1/workflows/{id}/events` 推送 `connected`、`run.started`、`node.updated`、`node.output`（来自 `talon` 的增量标准输出/错误流）与 `run.completed` 事件，支撑前端无轮询实时状态与流式日志展示。
+- **上下文变量插值与运行取消**：`WorkflowRunner` 在下发 `device.shell` 与求值 `logic.if` 前解析 `{{ $input.<field> }}` 与 `{{ $nodes.<nodeId>.<field> }}`（对 `stdout`/`stderr` 自动裁剪末尾换行）；调用 `POST /api/v1/workflows/{id}/runs/{runId}/cancel` 时，向活跃设备任务下发 `CancelTaskRequest` 并将运行与活跃节点收敛为 `CANCELLED`。
 - **多触发器分支隔离**：当定时触发器拉起工作流时，会携带 `triggerNodeId` 调用 `WorkflowRunner.startRun`，仅激活本次触发的触发器节点；其余未触发的触发器节点及仅依赖它们的下游分支自动记为 `SKIPPED`，多触发器汇合节点在至少一个上游 `SUCCEEDED` 时继续执行。
 - **Kahn 算法成环校验**：启动运行前对有向图执行入度统计与队列遍历，若已访问节点数小于总节点数则拒绝执行并返回 `400 WORKFLOW_CYCLE_DETECTED`。
 - **按 `runId` 并发保护**：`WorkflowRunner` 为每个活跃 `runId` 维护独立 `ReentrantLock`，确保初始推进与 `DeviceTaskCompletedEvent` 异步回调对同一运行实例的状态机转换串行有序，并在运行收敛到终态后释放锁对象。
@@ -64,4 +66,5 @@ sequenceDiagram
 | `POST /api/v1/workflows/{id}/runs` | 管理员 Bearer | 触发一次工作流运行（可选请求体 `{ triggerNodeId }`）并返回初始节点快照（`201 Created`） |
 | `GET /api/v1/workflows/{id}/runs` | 管理员 Bearer | 按开始时间倒序返回运行列表（支持可选 `?status=` 与 `?limit=` 筛选，默认 `50`） |
 | `GET /api/v1/workflows/{id}/runs/{runId}` | 管理员 Bearer | 查询单次运行的总体状态与各节点执行明细 |
+| `POST /api/v1/workflows/{id}/runs/{runId}/cancel` | 管理员 Bearer | 取消正在运行的工作流并向设备下发 `CancelTaskRequest` 中止任务 |
 | `GET /api/v1/workflows/{id}/events` | 管理员 Bearer | 订阅工作流 SSE 实时执行事件流（支持可选 `?runId=` 过滤） |
