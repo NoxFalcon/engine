@@ -346,6 +346,8 @@ data class GlobalWorkflowRunSummaryResponse(
 data class WorkflowNodeRunResponse(
     @field:Schema(description = "节点 ID")
     val nodeId: String,
+    @field:Schema(description = "节点显示名称", nullable = true)
+    val nodeLabel: String? = null,
     @field:Schema(description = "节点类型")
     val nodeType: String,
     @field:Schema(description = "关联设备任务 ID", nullable = true)
@@ -1024,8 +1026,21 @@ class WorkflowController(
         )
     }
 
-    private fun toRunDetailResponse(detail: WorkflowRunDetail): WorkflowRunDetailResponse =
-        WorkflowRunDetailResponse(
+    /**
+     * 将工作流运行详情领域对象转换为响应体，并补充各节点显示名称。
+     *
+     * @param detail 工作流运行详情
+     * @return 运行详情响应对象
+     */
+    private fun toRunDetailResponse(detail: WorkflowRunDetail): WorkflowRunDetailResponse {
+        // 运行记录未冗余存储节点显示名称，需从当前工作流定义反查映射
+        val labelByNodeId =
+            workflowMapper
+                .findById(detail.run.workflowId)
+                ?.let { wf -> objectMapper.readValue(wf.nodesJson, NODE_LIST_TYPE) }
+                ?.associate { it.id to it.label.trim().takeIf { lbl -> lbl.isNotEmpty() } }
+                .orEmpty()
+        return WorkflowRunDetailResponse(
             runId = detail.run.runId,
             workflowId = detail.run.workflowId,
             status = detail.run.status,
@@ -1037,6 +1052,7 @@ class WorkflowController(
                     val output = nodeRun.outputJson?.let { objectMapper.readValue(it, OUTPUT_MAP_TYPE) }
                     WorkflowNodeRunResponse(
                         nodeId = nodeRun.nodeId,
+                        nodeLabel = labelByNodeId[nodeRun.nodeId],
                         nodeType = nodeRun.nodeType,
                         taskId = nodeRun.taskId,
                         status = nodeRun.status,
@@ -1047,6 +1063,7 @@ class WorkflowController(
                     )
                 },
         )
+    }
 
     companion object {
         private const val DEFAULT_HANDLE = "default"

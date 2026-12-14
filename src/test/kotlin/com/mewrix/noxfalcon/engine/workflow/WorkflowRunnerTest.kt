@@ -616,6 +616,7 @@ class WorkflowRunnerTest {
         assertEquals(200, cancelRes.statusCode())
         val cancelData = objectMapper.readTree(cancelRes.body())["data"]
         assertEquals("CANCELLED", cancelData["status"].asString())
+        assertEquals("Start", cancelData["nodes"].first { it["nodeId"].asString() == "t1" }["nodeLabel"].asString())
         assertEquals("CANCELLED", cancelData["nodes"].first { it["nodeId"].asString() == "s1" }["status"].asString())
 
         val cancelWsFrame = TalonFrame.parseFrom(requireNotNull(shellRequests.poll(3, TimeUnit.SECONDS)))
