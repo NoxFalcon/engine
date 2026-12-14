@@ -80,6 +80,43 @@
 | `created_at` | `INTEGER` | `NOT NULL` | 创建时间（Unix 秒） |
 | `finished_at` | `INTEGER` | — | 完成时间（Unix 秒） |
 
+### `workflows`（节点式工作流定义）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `id` | `TEXT` | `PRIMARY KEY` | 工作流唯一标识（UUID） |
+| `name` | `TEXT` | `NOT NULL` | 工作流名称 |
+| `description` | `TEXT` | — | 工作流描述 |
+| `nodes_json` | `TEXT` | `NOT NULL` | 节点数组 JSON（含节点类型、坐标、参数与禁用标记） |
+| `edges_json` | `TEXT` | `NOT NULL` | 有向边数组 JSON（`source` / `target` 及端口标识） |
+| `created_at` | `INTEGER` | `NOT NULL` | 创建时间（Unix 秒） |
+| `updated_at` | `INTEGER` | `NOT NULL` | 最近更新时间（Unix 秒） |
+
+### `workflow_runs`（工作流运行记录）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `run_id` | `TEXT` | `PRIMARY KEY` | 运行实例唯一标识（UUID） |
+| `workflow_id` | `TEXT` | `NOT NULL` / FK `workflows(id) ON DELETE CASCADE` | 所属工作流 ID（删除工作流时级联清理） |
+| `status` | `TEXT` | `NOT NULL` | 运行状态（`RUNNING` / `SUCCEEDED` / `FAILED`） |
+| `error` | `TEXT` | — | 失败摘要信息 |
+| `started_at` | `INTEGER` | `NOT NULL` | 开始时间（Unix 秒） |
+| `finished_at` | `INTEGER` | — | 完成时间（Unix 秒） |
+
+### `workflow_node_runs`（工作流节点执行明细）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `run_id` | `TEXT` | `NOT NULL` / FK `workflow_runs(run_id) ON DELETE CASCADE` | 所属运行实例 ID（与 `node_id` 组成复合主键） |
+| `node_id` | `TEXT` | `NOT NULL` | 画布节点 ID |
+| `node_type` | `TEXT` | `NOT NULL` | 节点类型（如 `trigger.manual`、`device.shell`） |
+| `task_id` | `TEXT` | 索引 `idx_workflow_node_runs_task_id` | 关联的 `device_tasks.task_id`（设备执行类节点） |
+| `status` | `TEXT` | `NOT NULL` | 节点状态（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `SKIPPED`） |
+| `output_json` | `TEXT` | — | 节点输出 JSON（如 `exitCode`、`stdout`、`stderr`） |
+| `error` | `TEXT` | — | 节点执行错误信息 |
+| `started_at` | `INTEGER` | — | 节点开始时间（Unix 秒） |
+| `finished_at` | `INTEGER` | — | 节点完成时间（Unix 秒） |
+
 ## 4. Flyway 迁移命名约定
 
 - 所有迁移脚本统一使用 **Unix 秒级时间戳** 作为版本号：`V<unix_seconds>__<description>.sql`。
