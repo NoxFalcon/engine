@@ -657,6 +657,20 @@ class WorkflowRunnerTest {
             }
         assertEquals("CANCELLED", cancelFlowSummary["recentRuns"][0]["status"].asString())
         assertEquals(cancelRunId, cancelFlowSummary["recentRuns"][0]["runId"].asString())
+        assertEquals(1, cancelFlowSummary["recentRuns"][0]["runNumber"].asInt())
+        assertEquals("#1", cancelFlowSummary["recentRuns"][0]["runName"].asString())
+
+        // 支持触发时自定义单次运行名称
+        val namedRunRes =
+            postJson(
+                URI.create("http://localhost:$port/api/v1/workflows/$cancelFlowId/runs"),
+                mapOf("runName" to "Release v1.0"),
+                adminToken,
+            )
+        assertEquals(201, namedRunRes.statusCode())
+        val namedRunData = objectMapper.readTree(namedRunRes.body())["data"]
+        assertEquals(2, namedRunData["runNumber"].asInt())
+        assertEquals("Release v1.0", namedRunData["runName"].asString())
 
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
     }

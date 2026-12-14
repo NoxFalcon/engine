@@ -37,6 +37,8 @@ enum class WorkflowNodeStatus {
  * @property startedAt 开始时间（Unix 秒）
  * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
  * @property triggerType 触发本次运行的触发器类型（可选）
+ * @property runNumber 工作流内递增运行序号（可选）
+ * @property runName 单次运行名称（可选）
  */
 data class WorkflowRunRecord(
     val runId: String,
@@ -46,6 +48,8 @@ data class WorkflowRunRecord(
     val startedAt: Long,
     val finishedAt: Long?,
     val triggerType: String? = null,
+    val runNumber: Int? = null,
+    val runName: String? = null,
 )
 
 /**
@@ -59,6 +63,8 @@ data class WorkflowRunRecord(
  * @property startedAt 开始时间（Unix 秒）
  * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
  * @property triggerType 触发本次运行的触发器类型（可选）
+ * @property runNumber 工作流内递增运行序号（可选）
+ * @property runName 单次运行名称（可选）
  */
 data class WorkflowGlobalRunRecord(
     val runId: String,
@@ -69,6 +75,8 @@ data class WorkflowGlobalRunRecord(
     val startedAt: Long,
     val finishedAt: Long?,
     val triggerType: String? = null,
+    val runNumber: Int? = null,
+    val runName: String? = null,
 )
 
 /**
@@ -108,15 +116,41 @@ interface WorkflowRunMapper {
      * @param status 初始状态
      * @param startedAt 开始时间（Unix 秒）
      */
+    @Select(
+        """
+        SELECT CASE
+            WHEN COALESCE(MAX(run_number), 0) > COUNT(*) THEN COALESCE(MAX(run_number), 0)
+            ELSE COUNT(*)
+        END + 1
+        FROM workflow_runs
+        WHERE workflow_id = #{workflowId}
+        """,
+    )
+    fun nextRunNumber(
+        @Param("workflowId") workflowId: String,
+    ): Int
+
+    /**
+     * 插入工作流运行实例初始记录。
+     *
+     * @param runId 运行实例 ID
+     * @param workflowId 工作流 ID
+     * @param runNumber 工作流内递增运行序号
+     * @param runName 单次运行名称
+     * @param status 初始状态
+     * @param startedAt 开始时间（Unix 秒）
+     */
     @Insert(
         """
-        INSERT INTO workflow_runs (run_id, workflow_id, status, started_at)
-        VALUES (#{runId}, #{workflowId}, #{status}, #{startedAt})
+        INSERT INTO workflow_runs (run_id, workflow_id, run_number, run_name, status, started_at)
+        VALUES (#{runId}, #{workflowId}, #{runNumber}, #{runName}, #{status}, #{startedAt})
         """,
     )
     fun insertRun(
         @Param("runId") runId: String,
         @Param("workflowId") workflowId: String,
+        @Param("runNumber") runNumber: Int,
+        @Param("runName") runName: String,
         @Param("status") status: String,
         @Param("startedAt") startedAt: Long,
     )
@@ -132,7 +166,8 @@ interface WorkflowRunMapper {
         SELECT r.run_id, r.workflow_id, r.status, r.error, r.started_at, r.finished_at,
                (SELECT nr.node_type FROM workflow_node_runs nr
                 WHERE nr.run_id = r.run_id AND nr.node_type LIKE 'trigger.%' AND nr.status = 'SUCCEEDED'
-                LIMIT 1) AS trigger_type
+                LIMIT 1) AS trigger_type,
+               r.run_number, r.run_name
         FROM workflow_runs r
         WHERE r.run_id = #{runId}
         """,
@@ -151,7 +186,8 @@ interface WorkflowRunMapper {
         SELECT r.run_id, r.workflow_id, r.status, r.error, r.started_at, r.finished_at,
                (SELECT nr.node_type FROM workflow_node_runs nr
                 WHERE nr.run_id = r.run_id AND nr.node_type LIKE 'trigger.%' AND nr.status = 'SUCCEEDED'
-                LIMIT 1) AS trigger_type
+                LIMIT 1) AS trigger_type,
+               r.run_number, r.run_name
         FROM workflow_runs r
         INNER JOIN (
             SELECT workflow_id, MAX(rowid) AS max_rowid
@@ -170,7 +206,8 @@ interface WorkflowRunMapper {
      */
     @Select(
         """
-        SELECT run_id, workflow_id, status, error, started_at, finished_at, NULL AS trigger_type
+        SELECT run_id, workflow_id, status, error, started_at, finished_at, NULL AS trigger_type,
+               run_number, run_name
         FROM (
             SELECT
                 run_id,
@@ -179,6 +216,8 @@ interface WorkflowRunMapper {
                 error,
                 started_at,
                 finished_at,
+                run_number,
+                run_name,
                 rowid AS row_seq,
                 ROW_NUMBER() OVER (PARTITION BY workflow_id ORDER BY started_at DESC, rowid DESC) AS rn
             FROM workflow_runs
@@ -203,7 +242,8 @@ interface WorkflowRunMapper {
         SELECT r.run_id, r.workflow_id, r.status, r.error, r.started_at, r.finished_at,
                (SELECT nr.node_type FROM workflow_node_runs nr
                 WHERE nr.run_id = r.run_id AND nr.node_type LIKE 'trigger.%' AND nr.status = 'SUCCEEDED'
-                LIMIT 1) AS trigger_type
+                LIMIT 1) AS trigger_type,
+               r.run_number, r.run_name
         FROM workflow_runs r
         WHERE r.workflow_id = #{workflowId}
         <if test="status != null">
@@ -234,7 +274,8 @@ interface WorkflowRunMapper {
         SELECT r.run_id, r.workflow_id, w.name AS workflow_name, r.status, r.error, r.started_at, r.finished_at,
                (SELECT nr.node_type FROM workflow_node_runs nr
                 WHERE nr.run_id = r.run_id AND nr.node_type LIKE 'trigger.%' AND nr.status = 'SUCCEEDED'
-                LIMIT 1) AS trigger_type
+                LIMIT 1) AS trigger_type,
+               r.run_number, r.run_name
         FROM workflow_runs r
         INNER JOIN workflows w ON r.workflow_id = w.id
         <where>

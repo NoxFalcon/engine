@@ -44,11 +44,13 @@ class WorkflowRunner(
      *
      * @param workflowId 工作流 ID
      * @param triggerNodeId 指定触发本次运行的触发器节点 ID（可选；为空时默认激活手动触发器或唯一触发器）
+     * @param runName 单次运行名称（可选；为空时默认使用 `#<序号>`）
      * @return 运行实例及各节点当前状态
      */
     fun startRun(
         workflowId: String,
         triggerNodeId: String? = null,
+        runName: String? = null,
     ): WorkflowRunDetail {
         val workflow =
             workflowMapper.findById(workflowId)
@@ -71,12 +73,22 @@ class WorkflowRunner(
 
         val runId = UUID.randomUUID().toString()
         val now = Instant.now().epochSecond
-        workflowRunMapper.insertRun(
-            runId = runId,
-            workflowId = workflowId,
-            status = WorkflowRunStatus.RUNNING.name,
-            startedAt = now,
-        )
+        val workflowLock = runLocks.computeIfAbsent("seq:$workflowId") { ReentrantLock() }
+        workflowLock.lock()
+        try {
+            val runNumber = workflowRunMapper.nextRunNumber(workflowId)
+            val resolvedRunName = runName?.trim()?.takeIf { it.isNotEmpty() } ?: "#$runNumber"
+            workflowRunMapper.insertRun(
+                runId = runId,
+                workflowId = workflowId,
+                runNumber = runNumber,
+                runName = resolvedRunName,
+                status = WorkflowRunStatus.RUNNING.name,
+                startedAt = now,
+            )
+        } finally {
+            workflowLock.unlock()
+        }
         eventPublisher.publishEvent(
             WorkflowRunEvent(
                 type = WorkflowRunEventType.RUN_STARTED,

@@ -152,11 +152,14 @@ data class SetWorkflowActiveRequest(
  * 触发工作流运行可选请求载荷。
  *
  * @property triggerNodeId 指定触发本次运行的触发器节点 ID（多触发器工作流可选）
+ * @property runName 单次运行名称（可选，留空时默认生成 `#序号`）
  */
 @Schema(description = "触发工作流运行请求体")
 data class TriggerWorkflowRunRequest(
     @field:Schema(description = "指定触发器节点 ID（可选）", example = "node-1", nullable = true)
     val triggerNodeId: String? = null,
+    @field:Schema(description = "单次运行名称（可选）", example = "发布构建 #12", nullable = true)
+    val runName: String? = null,
 )
 
 /**
@@ -201,6 +204,8 @@ data class WorkflowSummaryResponse(
  * 工作流近期单次运行轻量摘要，用于列表近期构建条形图展示。
  *
  * @property runId 运行实例唯一标识
+ * @property runNumber 工作流内运行序号（可选）
+ * @property runName 单次运行名称（可选）
  * @property status 运行状态
  * @property startedAt 开始时间（Unix 秒）
  * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
@@ -209,6 +214,10 @@ data class WorkflowSummaryResponse(
 data class WorkflowRecentRunItem(
     @field:Schema(description = "运行实例唯一标识")
     val runId: String,
+    @field:Schema(description = "工作流内运行序号", nullable = true)
+    val runNumber: Int? = null,
+    @field:Schema(description = "单次运行名称", nullable = true)
+    val runName: String? = null,
     @field:Schema(description = "运行状态", example = "SUCCEEDED")
     val status: String,
     @field:Schema(description = "开始时间（Unix 秒级时间戳）")
@@ -308,6 +317,8 @@ data class WorkflowDetailResponse(
  * @property startedAt 开始时间（Unix 秒）
  * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
  * @property triggerType 触发器类型（可选）
+ * @property runNumber 工作流内运行序号（可选）
+ * @property runName 单次运行名称（可选）
  */
 @Schema(description = "工作流运行摘要")
 data class WorkflowRunSummaryResponse(
@@ -325,6 +336,10 @@ data class WorkflowRunSummaryResponse(
     val finishedAt: Long?,
     @field:Schema(description = "触发器类型", nullable = true)
     val triggerType: String? = null,
+    @field:Schema(description = "工作流内运行序号", nullable = true)
+    val runNumber: Int? = null,
+    @field:Schema(description = "单次运行名称", nullable = true)
+    val runName: String? = null,
 )
 
 /**
@@ -338,6 +353,8 @@ data class WorkflowRunSummaryResponse(
  * @property startedAt 开始时间（Unix 秒）
  * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
  * @property triggerType 触发器类型（可选）
+ * @property runNumber 工作流内运行序号（可选）
+ * @property runName 单次运行名称（可选）
  */
 @Schema(description = "全局工作流运行摘要")
 data class GlobalWorkflowRunSummaryResponse(
@@ -357,6 +374,10 @@ data class GlobalWorkflowRunSummaryResponse(
     val finishedAt: Long?,
     @field:Schema(description = "触发器类型", nullable = true)
     val triggerType: String? = null,
+    @field:Schema(description = "工作流内运行序号", nullable = true)
+    val runNumber: Int? = null,
+    @field:Schema(description = "单次运行名称", nullable = true)
+    val runName: String? = null,
 )
 
 /**
@@ -403,6 +424,8 @@ data class WorkflowNodeRunResponse(
  * @property startedAt 开始时间（Unix 秒）
  * @property finishedAt 结束时间（Unix 秒，可选）
  * @property triggerType 触发器类型（可选）
+ * @property runNumber 工作流内运行序号（可选）
+ * @property runName 单次运行名称（可选）
  * @property nodes 各节点运行状态列表
  */
 @Schema(description = "工作流运行详情")
@@ -421,6 +444,10 @@ data class WorkflowRunDetailResponse(
     val finishedAt: Long?,
     @field:Schema(description = "触发器类型", nullable = true)
     val triggerType: String? = null,
+    @field:Schema(description = "工作流内运行序号", nullable = true)
+    val runNumber: Int? = null,
+    @field:Schema(description = "单次运行名称", nullable = true)
+    val runName: String? = null,
     @field:Schema(description = "各节点运行状态列表")
     val nodes: List<WorkflowNodeRunResponse>,
 )
@@ -603,6 +630,8 @@ class WorkflowController(
                     startedAt = it.startedAt,
                     finishedAt = it.finishedAt,
                     triggerType = it.triggerType,
+                    runNumber = it.runNumber,
+                    runName = it.runName,
                 )
             },
         )
@@ -632,6 +661,8 @@ class WorkflowController(
                     recentRunsByWorkflow[record.id].orEmpty().map { run ->
                         WorkflowRecentRunItem(
                             runId = run.runId,
+                            runNumber = run.runNumber,
+                            runName = run.runName,
                             status = run.status,
                             startedAt = run.startedAt,
                             finishedAt = run.finishedAt,
@@ -834,9 +865,14 @@ class WorkflowController(
         @RequestBody(required = false) request: TriggerWorkflowRunRequest? = null,
     ): ApiResponse<WorkflowRunDetailResponse> {
         val triggerNodeId = request?.triggerNodeId?.trim()?.takeIf { it.isNotEmpty() }
+        val runName = request?.runName?.trim()?.takeIf { it.isNotEmpty() }
         val detail =
             try {
-                workflowRunner.startRun(workflowId = id, triggerNodeId = triggerNodeId)
+                workflowRunner.startRun(
+                    workflowId = id,
+                    triggerNodeId = triggerNodeId,
+                    runName = runName,
+                )
             } catch (ex: WorkflowRunException) {
                 return responseFactory.error(ex.errorCode)
             }
@@ -879,6 +915,8 @@ class WorkflowController(
                     startedAt = it.startedAt,
                     finishedAt = it.finishedAt,
                     triggerType = it.triggerType,
+                    runNumber = it.runNumber,
+                    runName = it.runName,
                 )
             },
         )
@@ -1101,6 +1139,8 @@ class WorkflowController(
             startedAt = detail.run.startedAt,
             finishedAt = detail.run.finishedAt,
             triggerType = triggerType,
+            runNumber = detail.run.runNumber,
+            runName = detail.run.runName,
             nodes =
                 detail.nodeRuns.map { nodeRun ->
                     val output = nodeRun.outputJson?.let { objectMapper.readValue(it, OUTPUT_MAP_TYPE) }
