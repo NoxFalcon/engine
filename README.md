@@ -5,7 +5,7 @@
 ## 技术栈
 
 - **语言与运行时**：Kotlin `2.4.21` / Java `25`
-- **框架**：Spring Boot `4.2.0`（WebMVC、JDBC、OpenAPI）
+- **框架**：Spring Boot `4.2.0`（WebMVC、WebSocket、JDBC、OpenAPI）
 - **数据与迁移**：SQLite（`sqlite-jdbc:3.55.0.0`）、Flyway（Unix 秒时间戳版本）、MyBatis `4.1.0`（纯接口注解 SQL，无 XML）
 - **安全与编码规范**：`spring-security-crypto`（Argon2id）+ Spotless（ktlint）
 
@@ -17,7 +17,7 @@
 - `account/`：单用户 `admin`（`id = 1`）初始化与 `AccountMapper`
 - `session/`：不透明随机 Bearer 令牌会话管理（`SessionManager` / `SessionMapper`）
 - `auth/`：`AuthFilter` 与登录、登出、凭据修改接口
-- `device/`：一次性注册码（`EnrollmentTokenManager`）、设备注册表（`DeviceRegistry`）、`DeviceController`、`TalonController`、`DeviceMapper`、`DeviceEnrollmentTokenMapper`、`TalonRequestFilter` 与 `TalonRequestVerifier`
+- `device/`：一次性注册码（`EnrollmentTokenManager`）、设备注册表（`DeviceRegistry`）、`DeviceController`、`TalonController`、`TalonWebSocketHandler`、`DeviceMapper`、`DeviceEnrollmentTokenMapper`、`TalonRequestFilter` 与 `TalonRequestVerifier`
 - `i18n/`：基于 `Accept-Language` 请求头的国际化消息解析（`en` / `zh_CN`）
 - `web/`：`ApiResponse`、`ApiErrorCode`、`ApiResponseFactory`、`ApiResponseStatusAdvice`、`GlobalExceptionHandler` 与 `WebCorsConfiguration`
 

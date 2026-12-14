@@ -36,6 +36,7 @@ sequenceDiagram
   - 仅拦截 `/api/v1/talon/` 下端点（跳过 `OPTIONS` 预检），与管理员 `/api/v1/devices` 路由彻底隔离；
   - 所有 `talon` 请求均校验 `X-Talon-Timestamp`（Unix 秒，允许偏移 `±300` 秒）；
   - 注册后接口（非 `/api/v1/talon/register`）额外对请求体执行 **1 MiB 有界缓存**（`CachedBodyHttpServletRequest`，超限返回 `413`），并校验 `X-Talon-Public-Key` 与 `X-Talon-Signature`（无填充 Base64URL，待签名格式为 `<METHOD>\n<PATH>\n<TIMESTAMP>\n<BODY_SHA256_HEX>`）。
+- **WebSocket 长连接（`TalonWebSocketHandler`）**：开放 `/api/v1/talon/ws`，握手阶段经 `TalonRequestFilter` 验签放行后绑定设备公钥，维护在线 `WebSocketSession` 映射表（支持重连替换旧连接与精确断连清理）。
 
 ## 3. 接口清单
 
@@ -46,3 +47,4 @@ sequenceDiagram
 | `DELETE /api/v1/devices/{id}` | 管理员 Bearer | 按设备唯一标识移除已注册设备 |
 | `POST /api/v1/devices/tokens` | 管理员 Bearer | 签发短期有效的一次性设备注册码（`201 Created`） |
 | `POST /api/v1/talon/register` | `X-Talon-Timestamp` + 注册码 | `talon` 提交注册码、名称与 Ed25519/X25519 公钥完成注册（`201 Created`） |
+| `WS /api/v1/talon/ws` | `X-Talon-Timestamp` + Ed25519 签名 | `talon` 建立持久化 WebSocket 长连接并维护在线会话 |
