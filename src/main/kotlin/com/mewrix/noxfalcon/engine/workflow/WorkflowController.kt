@@ -1,0 +1,401 @@
+package com.mewrix.noxfalcon.engine.workflow
+
+import com.mewrix.noxfalcon.engine.web.ApiErrorCode
+import com.mewrix.noxfalcon.engine.web.ApiResponse
+import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
+import com.mewrix.noxfalcon.engine.web.OpenApiConfiguration
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.security.SecurityRequirement
+import io.swagger.v3.oas.annotations.tags.Tag
+import org.springframework.http.HttpStatus
+import org.springframework.web.bind.annotation.DeleteMapping
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RestController
+import tools.jackson.core.type.TypeReference
+import tools.jackson.databind.ObjectMapper
+import java.time.Instant
+import java.util.UUID
+
+/**
+ * 工作流模块错误码定义。
+ *
+ * @property httpStatus 对应的 HTTP 状态码
+ * @property tag 国际化消息标签键
+ */
+enum class WorkflowErrorCode(
+    override val httpStatus: HttpStatus,
+    override val tag: String,
+) : ApiErrorCode {
+    INVALID_WORKFLOW_REQUEST(HttpStatus.BAD_REQUEST, "workflow.invalid_request"),
+    WORKFLOW_NOT_FOUND(HttpStatus.NOT_FOUND, "workflow.not_found"),
+    ;
+
+    override val code: String
+        get() = name
+}
+
+/**
+ * 画布节点坐标。
+ *
+ * @property x 横坐标
+ * @property y 纵坐标
+ */
+@Schema(description = "画布节点坐标")
+data class NodePosition(
+    @field:Schema(description = "X 坐标", example = "120.0")
+    val x: Double = 0.0,
+    @field:Schema(description = "Y 坐标", example = "80.0")
+    val y: Double = 0.0,
+)
+
+/**
+ * 工作流画布节点定义（参考 n8n 节点模型，支持版本控制与临时禁用）。
+ *
+ * @property id 节点唯一标识（画布内唯一）
+ * @property type 节点类型（如 `trigger.manual`、`device.shell`）
+ * @property typeVersion 节点配置版本（默认 `1`）
+ * @property label 节点显示名称
+ * @property disabled 是否在执行时跳过该节点（默认 `false`）
+ * @property position 画布坐标
+ * @property config 节点配置载荷
+ */
+@Schema(description = "工作流画布节点")
+data class WorkflowNode(
+    @field:Schema(description = "节点唯一标识", example = "node-1", requiredMode = Schema.RequiredMode.REQUIRED)
+    val id: String = "",
+    @field:Schema(description = "节点类型", example = "device.shell", requiredMode = Schema.RequiredMode.REQUIRED)
+    val type: String = "",
+    @field:Schema(description = "节点配置版本号", example = "1", defaultValue = "1")
+    val typeVersion: Int = 1,
+    @field:Schema(description = "节点显示标题", example = "执行脚本")
+    val label: String = "",
+    @field:Schema(description = "是否禁用该节点（禁用后执行引擎跳过）", defaultValue = "false")
+    val disabled: Boolean = false,
+    @field:Schema(description = "画布位置")
+    val position: NodePosition = NodePosition(),
+    @field:Schema(description = "节点配置参数")
+    val config: Map<String, Any?> = emptyMap(),
+)
+
+/**
+ * 工作流画布有向边定义（支持多出口/多入口分支端口）。
+ *
+ * @property id 连线唯一标识
+ * @property source 源节点 ID
+ * @property target 目标节点 ID
+ * @property sourceHandle 源节点输出端口标识（如条件分支 `"true"` / `"false"`，可选）
+ * @property targetHandle 目标节点输入端口标识（可选）
+ */
+@Schema(description = "工作流节点连线")
+data class WorkflowEdge(
+    @field:Schema(description = "连线标识", example = "edge-1-2")
+    val id: String = "",
+    @field:Schema(description = "上游源节点 ID", example = "node-1", requiredMode = Schema.RequiredMode.REQUIRED)
+    val source: String = "",
+    @field:Schema(description = "下游目标节点 ID", example = "node-2", requiredMode = Schema.RequiredMode.REQUIRED)
+    val target: String = "",
+    @field:Schema(description = "源节点输出端口标识（用于多分支节点）", example = "default", nullable = true)
+    val sourceHandle: String? = null,
+    @field:Schema(description = "目标节点输入端口标识", example = "default", nullable = true)
+    val targetHandle: String? = null,
+)
+
+/**
+ * 创建或更新工作流请求载荷。
+ *
+ * @property name 工作流名称
+ * @property description 工作流描述（可选）
+ * @property nodes 节点列表
+ * @property edges 有向边列表
+ */
+@Schema(description = "保存工作流请求体")
+data class SaveWorkflowRequest(
+    @field:Schema(description = "工作流名称", example = "多机健康检查", requiredMode = Schema.RequiredMode.REQUIRED)
+    val name: String = "",
+    @field:Schema(description = "工作流描述", nullable = true)
+    val description: String? = null,
+    @field:Schema(description = "画布节点列表")
+    val nodes: List<WorkflowNode> = emptyList(),
+    @field:Schema(description = "节点连线列表")
+    val edges: List<WorkflowEdge> = emptyList(),
+)
+
+/**
+ * 工作流列表项响应载荷。
+ *
+ * @property id 工作流唯一标识
+ * @property name 工作流名称
+ * @property description 工作流描述
+ * @property updatedAt 最近更新时间（Unix 秒）
+ */
+@Schema(description = "工作流列表项")
+data class WorkflowSummaryResponse(
+    @field:Schema(description = "工作流唯一标识")
+    val id: String,
+    @field:Schema(description = "工作流名称")
+    val name: String,
+    @field:Schema(description = "工作流描述", nullable = true)
+    val description: String?,
+    @field:Schema(description = "最近更新时间（Unix 秒级时间戳）")
+    val updatedAt: Long,
+)
+
+/**
+ * 工作流详情响应载荷。
+ *
+ * @property id 工作流唯一标识
+ * @property name 工作流名称
+ * @property description 工作流描述
+ * @property nodes 节点列表
+ * @property edges 有向边列表
+ * @property createdAt 创建时间（Unix 秒）
+ * @property updatedAt 最近更新时间（Unix 秒）
+ */
+@Schema(description = "工作流详情")
+data class WorkflowDetailResponse(
+    @field:Schema(description = "工作流唯一标识")
+    val id: String,
+    @field:Schema(description = "工作流名称")
+    val name: String,
+    @field:Schema(description = "工作流描述", nullable = true)
+    val description: String?,
+    @field:Schema(description = "画布节点列表")
+    val nodes: List<WorkflowNode>,
+    @field:Schema(description = "节点连线列表")
+    val edges: List<WorkflowEdge>,
+    @field:Schema(description = "创建时间（Unix 秒级时间戳）")
+    val createdAt: Long,
+    @field:Schema(description = "最近更新时间（Unix 秒级时间戳）")
+    val updatedAt: Long,
+)
+
+/**
+ * 工作流定义管理 REST 接口控制器，供 `console` 画布加载与保存节点流。
+ */
+@Tag(name = "Workflow", description = "节点式工作流定义与管理接口")
+@SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)
+@RestController
+@RequestMapping("/api/v1/workflows")
+class WorkflowController(
+    private val workflowMapper: WorkflowMapper,
+    private val objectMapper: ObjectMapper,
+    private val responseFactory: ApiResponseFactory,
+) {
+    /**
+     * 按最近更新时间倒序查询全部工作流列表。
+     *
+     * @return 工作流列表响应
+     */
+    @Operation(summary = "查询工作流列表", description = "需要管理员 Bearer 令牌鉴权；按最近更新时间倒序返回工作流摘要。")
+    @GetMapping
+    fun listWorkflows(): ApiResponse<List<WorkflowSummaryResponse>> =
+        responseFactory.ok(
+            workflowMapper.listAll().map {
+                WorkflowSummaryResponse(
+                    id = it.id,
+                    name = it.name,
+                    description = it.description,
+                    updatedAt = it.updatedAt,
+                )
+            },
+        )
+
+    /**
+     * 创建新的工作流定义。
+     *
+     * @param request 保存工作流请求体
+     * @return 创建成功返回工作流详情（HTTP 201）
+     */
+    @Operation(summary = "创建工作流", description = "需要管理员 Bearer 令牌鉴权；校验节点与连线合法性后保存工作流定义。")
+    @PostMapping
+    fun createWorkflow(
+        @RequestBody request: SaveWorkflowRequest,
+    ): ApiResponse<WorkflowDetailResponse> {
+        val name = request.name.trim()
+        if (!isValidWorkflowGraph(name, request.nodes, request.edges)) {
+            return responseFactory.error(WorkflowErrorCode.INVALID_WORKFLOW_REQUEST)
+        }
+
+        val id = UUID.randomUUID().toString()
+        val now = Instant.now().epochSecond
+        val description = request.description?.trim()?.takeIf { it.isNotEmpty() }
+        val nodesJson = objectMapper.writeValueAsString(request.nodes)
+        val edgesJson = objectMapper.writeValueAsString(request.edges)
+
+        workflowMapper.insert(
+            id = id,
+            name = name,
+            description = description,
+            nodesJson = nodesJson,
+            edgesJson = edgesJson,
+            createdAt = now,
+            updatedAt = now,
+        )
+
+        return responseFactory.created(
+            WorkflowDetailResponse(
+                id = id,
+                name = name,
+                description = description,
+                nodes = request.nodes,
+                edges = request.edges,
+                createdAt = now,
+                updatedAt = now,
+            ),
+        )
+    }
+
+    /**
+     * 按工作流 ID 查询完整画布定义。
+     *
+     * @param id 工作流唯一标识
+     * @return 工作流详情，不存在时返回 404
+     */
+    @Operation(summary = "查询工作流详情", description = "需要管理员 Bearer 令牌鉴权；返回工作流完整节点与连线定义。")
+    @GetMapping("/{id}")
+    fun getWorkflow(
+        @Parameter(description = "工作流唯一标识")
+        @PathVariable id: String,
+    ): ApiResponse<WorkflowDetailResponse> {
+        val record =
+            workflowMapper.findById(id)
+                ?: return responseFactory.error(WorkflowErrorCode.WORKFLOW_NOT_FOUND)
+        return responseFactory.ok(toDetailResponse(record))
+    }
+
+    /**
+     * 全量更新工作流定义与画布节点连线。
+     *
+     * @param id 工作流唯一标识
+     * @param request 保存工作流请求体
+     * @return 更新后的工作流详情，不存在时返回 404
+     */
+    @Operation(summary = "更新工作流", description = "需要管理员 Bearer 令牌鉴权；校验后更新工作流名称、描述、节点与连线。")
+    @PutMapping("/{id}")
+    fun updateWorkflow(
+        @Parameter(description = "工作流唯一标识")
+        @PathVariable id: String,
+        @RequestBody request: SaveWorkflowRequest,
+    ): ApiResponse<WorkflowDetailResponse> {
+        val existing =
+            workflowMapper.findById(id)
+                ?: return responseFactory.error(WorkflowErrorCode.WORKFLOW_NOT_FOUND)
+
+        val name = request.name.trim()
+        if (!isValidWorkflowGraph(name, request.nodes, request.edges)) {
+            return responseFactory.error(WorkflowErrorCode.INVALID_WORKFLOW_REQUEST)
+        }
+
+        val now = Instant.now().epochSecond
+        val description = request.description?.trim()?.takeIf { it.isNotEmpty() }
+        val nodesJson = objectMapper.writeValueAsString(request.nodes)
+        val edgesJson = objectMapper.writeValueAsString(request.edges)
+
+        workflowMapper.update(
+            id = id,
+            name = name,
+            description = description,
+            nodesJson = nodesJson,
+            edgesJson = edgesJson,
+            updatedAt = now,
+        )
+
+        return responseFactory.ok(
+            WorkflowDetailResponse(
+                id = id,
+                name = name,
+                description = description,
+                nodes = request.nodes,
+                edges = request.edges,
+                createdAt = existing.createdAt,
+                updatedAt = now,
+            ),
+        )
+    }
+
+    /**
+     * 按工作流 ID 删除工作流定义。
+     *
+     * @param id 工作流唯一标识
+     * @return 删除成功返回 `OK`，不存在时返回 404
+     */
+    @Operation(summary = "删除工作流", description = "需要管理员 Bearer 令牌鉴权；移除指定工作流定义。")
+    @DeleteMapping("/{id}")
+    fun deleteWorkflow(
+        @Parameter(description = "工作流唯一标识")
+        @PathVariable id: String,
+    ): ApiResponse<Unit> {
+        if (workflowMapper.deleteById(id) <= 0) {
+            return responseFactory.error(WorkflowErrorCode.WORKFLOW_NOT_FOUND)
+        }
+        return responseFactory.ok()
+    }
+
+    /**
+     * 校验工作流名称、节点 ID 唯一性及连线端点合法性（禁止自环或悬空引用）。
+     *
+     * @param name 已裁剪的工作流名称
+     * @param nodes 节点列表
+     * @param edges 有向边列表
+     * @return 校验通过返回 `true`
+     */
+    private fun isValidWorkflowGraph(
+        name: String,
+        nodes: List<WorkflowNode>,
+        edges: List<WorkflowEdge>,
+    ): Boolean {
+        if (name.isEmpty()) {
+            return false
+        }
+        val nodeIds = HashSet<String>(nodes.size)
+        for (node in nodes) {
+            val nodeId = node.id.trim()
+            if (nodeId.isEmpty() || node.type.isBlank() || node.typeVersion < 1 || !nodeIds.add(nodeId)) {
+                return false
+            }
+        }
+        for (edge in edges) {
+            val source = edge.source.trim()
+            val target = edge.target.trim()
+            if (source.isEmpty() || target.isEmpty() || source == target) {
+                return false
+            }
+            if (!nodeIds.contains(source) || !nodeIds.contains(target)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * 将数据库记录反序列化为工作流详情响应。
+     *
+     * @param record 数据库工作流记录
+     * @return 工作流详情响应对象
+     */
+    private fun toDetailResponse(record: WorkflowRecord): WorkflowDetailResponse {
+        val nodes = objectMapper.readValue(record.nodesJson, NODE_LIST_TYPE)
+        val edges = objectMapper.readValue(record.edgesJson, EDGE_LIST_TYPE)
+        return WorkflowDetailResponse(
+            id = record.id,
+            name = record.name,
+            description = record.description,
+            nodes = nodes,
+            edges = edges,
+            createdAt = record.createdAt,
+            updatedAt = record.updatedAt,
+        )
+    }
+
+    companion object {
+        private val NODE_LIST_TYPE = object : TypeReference<List<WorkflowNode>>() {}
+        private val EDGE_LIST_TYPE = object : TypeReference<List<WorkflowEdge>>() {}
+    }
+}

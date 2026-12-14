@@ -29,6 +29,7 @@ import org.apache.ibatis.session.Configuration as MyBatisConfiguration
         "com.mewrix.noxfalcon.engine.account",
         "com.mewrix.noxfalcon.engine.device",
         "com.mewrix.noxfalcon.engine.session",
+        "com.mewrix.noxfalcon.engine.workflow",
     ],
     sqlSessionFactoryRef = DataDatabase.SQL_SESSION_FACTORY_BEAN,
 )
