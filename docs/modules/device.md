@@ -37,7 +37,7 @@ sequenceDiagram
   - 所有 `talon` 请求均校验 `X-Talon-Timestamp`（Unix 秒，允许偏移 `±300` 秒）；
   - 注册后接口（非 `/api/v1/talon/register`）额外对请求体执行 **1 MiB 有界缓存**（`CachedBodyHttpServletRequest`，超限返回 `413`），并校验 `X-Talon-Public-Key` 与 `X-Talon-Signature`（无填充 Base64URL，待签名格式为 `<METHOD>\n<PATH>\n<TIMESTAMP>\n<BODY_SHA256_HEX>`）。
 - **WebSocket 长连接与心跳持久化（`TalonWebSocketHandler` + `DeviceHeartbeatMapper`）**：开放 `/api/v1/talon/ws`，握手阶段经 `TalonRequestFilter` 验签放行后绑定设备公钥，维护在线 `WebSocketSession` 映射表（支持重连替换旧连接与精确断连清理）；连接建立后解析来自 `proto/` 子模块的 Protobuf `TalonFrame`（`v1`）二进制帧，收到 `Heartbeat` 时将 `os`、`arch`、`agentVersion` 与 `lastSeenAt` 落库 `device_heartbeats` 并回传 `HeartbeatAck`。
-- **内部 Shell 任务下发与回执（`DeviceTaskDispatcher` + `DeviceTaskMapper`）**：由编排层调用 `DeviceTaskDispatcher.dispatchShell` 向在线设备发送 `ExecuteShellRequest`（不暴露外部 `POST` 接口），`TalonWebSocketHandler` 收到 `ExecuteShellResult` 后校验任务归属当前设备、原子回写终态（`SUCCEEDED`/`FAILED`）与输出到 `device_tasks`，并发布 `DeviceTaskCompletedEvent` 通知 `workflow` 模块继续推进下游节点。
+- **内部 Shell 任务下发与回执（`DeviceTaskDispatcher` + `DeviceTaskMapper`）**：由编排层调用 `DeviceTaskDispatcher.dispatchShell` 向在线设备发送 `ExecuteShellRequest`（不暴露外部 `POST` 接口）；执行过程中收到 `ExecuteShellOutputChunk` 帧时校验任务归属后发布 `DeviceTaskOutputChunkEvent` 内存直推给实时订阅端（不写库）；收到 `ExecuteShellResult` 后原子回写终态（`SUCCEEDED`/`FAILED`）与完整输出到 `device_tasks`，并发布 `DeviceTaskCompletedEvent` 通知 `workflow` 模块继续推进下游节点。
 
 ## 3. 接口清单
 

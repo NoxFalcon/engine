@@ -42,7 +42,8 @@ sequenceDiagram
 
 ## 3. 核心机制
 
-- **触发器调度引擎（`WorkflowTriggerEngine`）**：通过 `WorkflowTriggerHandler` SPI 统一管理触发器校验、应用就绪全量加载（`ApplicationReadyEvent`）、工作流增删改热同步与停机释放；`ScheduleTriggerHandler` 使用独立的 4 线程 `ThreadPoolTaskScheduler`（`workflow-trigger-`）调度 Cron 任务，与系统定时清理池隔离。
+- **触发器调度引擎（`WorkflowTriggerEngine`）**：通过 `WorkflowTriggerHandler` SPI 统一管理触发器校验、应用就绪全量加载（`ApplicationReadyEvent`）、工作流增删改与 `active` 开关热同步、以及停机释放；当工作流 `active = false` 时注销全部定时触发器（不影响手动测试触发）。`ScheduleTriggerHandler` 使用独立的 4 线程 `ThreadPoolTaskScheduler`（`workflow-trigger-`）调度 Cron 任务，与系统定时清理池隔离。
+- **SSE 实时事件流（`WorkflowRunEventBroadcaster`）**：通过 `GET /api/v1/workflows/{id}/events` 推送 `connected`、`run.started`、`node.updated`、`node.output`（来自 `talon` 的增量标准输出/错误流）与 `run.completed` 事件，支撑前端无轮询实时状态与流式日志展示。
 - **多触发器分支隔离**：当定时触发器拉起工作流时，会携带 `triggerNodeId` 调用 `WorkflowRunner.startRun`，仅激活本次触发的触发器节点；其余未触发的触发器节点及仅依赖它们的下游分支自动记为 `SKIPPED`，多触发器汇合节点在至少一个上游 `SUCCEEDED` 时继续执行。
 - **Kahn 算法成环校验**：启动运行前对有向图执行入度统计与队列遍历，若已访问节点数小于总节点数则拒绝执行并返回 `400 WORKFLOW_CYCLE_DETECTED`。
 - **按 `runId` 并发保护**：`WorkflowRunner` 为每个活跃 `runId` 维护独立 `ReentrantLock`，确保初始推进与 `DeviceTaskCompletedEvent` 异步回调对同一运行实例的状态机转换串行有序，并在运行收敛到终态后释放锁对象。
@@ -53,11 +54,14 @@ sequenceDiagram
 
 | 接口 | 鉴权 | 说明 |
 | --- | --- | --- |
-| `GET /api/v1/workflows` | 管理员 Bearer | 按最近更新时间倒序返回工作流摘要列表 |
+| `GET /api/v1/workflows/node-types` | 管理员 Bearer | 查询内置节点类型目录、分类（`TRIGGER`/`ACTION`）、端口及配置 Schema（支持国际化） |
+| `GET /api/v1/workflows` | 管理员 Bearer | 按最近更新时间倒序返回工作流摘要列表（含 `active`、`nodeCount`、`triggerTypes`、`lastRunStatus`、`lastRunAt`） |
 | `POST /api/v1/workflows` | 管理员 Bearer | 校验节点与连线合法性后创建工作流（`201 Created`） |
-| `GET /api/v1/workflows/{id}` | 管理员 Bearer | 查询工作流完整节点与连线定义 |
-| `PUT /api/v1/workflows/{id}` | 管理员 Bearer | 全量更新工作流定义 |
-| `DELETE /api/v1/workflows/{id}` | 管理员 Bearer | 删除工作流（级联清理运行记录） |
-| `POST /api/v1/workflows/{id}/runs` | 管理员 Bearer | 触发一次工作流运行并返回初始节点执行快照（`201 Created`） |
-| `GET /api/v1/workflows/{id}/runs` | 管理员 Bearer | 按开始时间倒序返回指定工作流的历史运行列表 |
+| `GET /api/v1/workflows/{id}` | 管理员 Bearer | 查询工作流完整节点、状态与连线定义 |
+| `PUT /api/v1/workflows/{id}` | 管理员 Bearer | 全量更新工作流定义并热同步触发器 |
+| `PATCH /api/v1/workflows/{id}/active` | 管理员 Bearer | 快捷切换工作流全局 `active` 启用/停用状态并同步定时触发器 |
+| `DELETE /api/v1/workflows/{id}` | 管理员 Bearer | 删除工作流（级联清理运行记录并注销触发器） |
+| `POST /api/v1/workflows/{id}/runs` | 管理员 Bearer | 触发一次工作流运行（可选请求体 `{ triggerNodeId }`）并返回初始节点快照（`201 Created`） |
+| `GET /api/v1/workflows/{id}/runs` | 管理员 Bearer | 按开始时间倒序返回运行列表（支持可选 `?status=` 与 `?limit=` 筛选，默认 `50`） |
 | `GET /api/v1/workflows/{id}/runs/{runId}` | 管理员 Bearer | 查询单次运行的总体状态与各节点执行明细 |
+| `GET /api/v1/workflows/{id}/events` | 管理员 Bearer | 订阅工作流 SSE 实时执行事件流（支持可选 `?runId=` 过滤） |

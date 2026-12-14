@@ -89,6 +89,7 @@
 | `description` | `TEXT` | — | 工作流描述 |
 | `nodes_json` | `TEXT` | `NOT NULL` | 节点数组 JSON（含节点类型、坐标、参数与禁用标记） |
 | `edges_json` | `TEXT` | `NOT NULL` | 有向边数组 JSON（`source` / `target` 及端口标识） |
+| `active` | `INTEGER` | `NOT NULL DEFAULT 1` | 全局启停状态（`1` 启用 / `0` 停用，停用时不调度定时触发器） |
 | `created_at` | `INTEGER` | `NOT NULL` | 创建时间（Unix 秒） |
 | `updated_at` | `INTEGER` | `NOT NULL` | 最近更新时间（Unix 秒） |
 
