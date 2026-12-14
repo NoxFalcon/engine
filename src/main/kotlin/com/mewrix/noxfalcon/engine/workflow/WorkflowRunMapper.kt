@@ -137,14 +137,22 @@ interface WorkflowRunMapper {
      */
     @Select(
         """
+        <script>
         SELECT run_id, workflow_id, status, error, started_at, finished_at
         FROM workflow_runs
         WHERE workflow_id = #{workflowId}
-        ORDER BY started_at DESC
+        <if test="status != null">
+            AND status = #{status}
+        </if>
+        ORDER BY started_at DESC, rowid DESC
+        LIMIT #{limit}
+        </script>
         """,
     )
     fun listRunsByWorkflowId(
         @Param("workflowId") workflowId: String,
+        @Param("status") status: String? = null,
+        @Param("limit") limit: Int = DEFAULT_RUNS_LIMIT,
     ): List<WorkflowRunRecord>
 
     /**
@@ -284,4 +292,8 @@ interface WorkflowRunMapper {
         @Param("startedAt") startedAt: Long,
         @Param("finishedAt") finishedAt: Long,
     ): Int
+
+    companion object {
+        const val DEFAULT_RUNS_LIMIT = 50
+    }
 }

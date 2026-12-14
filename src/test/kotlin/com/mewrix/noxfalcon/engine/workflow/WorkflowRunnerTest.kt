@@ -290,6 +290,50 @@ class WorkflowRunnerTest {
         assertTrue(sseText.contains("hello-stream"), "sse=$sseText")
         assertTrue(sseText.contains("event:run.completed"), "sse=$sseText")
 
+        // 按状态与 limit 查询运行历史
+        val filteredRunsRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(
+                        URI.create("http://localhost:$port/api/v1/workflows/$workflowId/runs?status=SUCCEEDED&limit=1"),
+                    ).header("Authorization", "Bearer $adminToken")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, filteredRunsRes.statusCode())
+        val filteredRuns = objectMapper.readTree(filteredRunsRes.body())["data"]
+        assertEquals(1, filteredRuns.size())
+        assertEquals("SUCCEEDED", filteredRuns[0]["status"].asString())
+
+        // 多触发器工作流指定 triggerNodeId 启动时仅激活对应触发器节点
+        val dualCreateRes =
+            postJson(
+                workflowsUri,
+                mapOf(
+                    "name" to "dual-trigger-flow",
+                    "nodes" to
+                        listOf(
+                            mapOf("id" to "t1", "type" to "trigger.manual", "label" to "M1"),
+                            mapOf("id" to "t2", "type" to "trigger.manual", "label" to "M2"),
+                        ),
+                    "edges" to emptyList<Any>(),
+                ),
+                adminToken,
+            )
+        assertEquals(201, dualCreateRes.statusCode())
+        val dualId = objectMapper.readTree(dualCreateRes.body())["data"]["id"].asString()
+        val dualRunRes =
+            postJson(
+                URI.create("http://localhost:$port/api/v1/workflows/$dualId/runs"),
+                mapOf("triggerNodeId" to "t2"),
+                adminToken,
+            )
+        assertEquals(201, dualRunRes.statusCode())
+        val dualNodes = objectMapper.readTree(dualRunRes.body())["data"]["nodes"]
+        assertEquals("SKIPPED", dualNodes.first { it["nodeId"].asString() == "t1" }["status"].asString())
+        assertEquals("SUCCEEDED", dualNodes.first { it["nodeId"].asString() == "t2" }["status"].asString())
+
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
     }
 

@@ -149,6 +149,17 @@ data class SetWorkflowActiveRequest(
 )
 
 /**
+ * 触发工作流运行可选请求载荷。
+ *
+ * @property triggerNodeId 指定触发本次运行的触发器节点 ID（多触发器工作流可选）
+ */
+@Schema(description = "触发工作流运行请求体")
+data class TriggerWorkflowRunRequest(
+    @field:Schema(description = "指定触发器节点 ID（可选）", example = "node-1", nullable = true)
+    val triggerNodeId: String? = null,
+)
+
+/**
  * 工作流列表项响应载荷。
  *
  * @property id 工作流唯一标识
@@ -666,10 +677,12 @@ class WorkflowController(
     fun triggerWorkflowRun(
         @Parameter(description = "工作流唯一标识")
         @PathVariable id: String,
+        @RequestBody(required = false) request: TriggerWorkflowRunRequest? = null,
     ): ApiResponse<WorkflowRunDetailResponse> {
+        val triggerNodeId = request?.triggerNodeId?.trim()?.takeIf { it.isNotEmpty() }
         val detail =
             try {
-                workflowRunner.startRun(id)
+                workflowRunner.startRun(workflowId = id, triggerNodeId = triggerNodeId)
             } catch (ex: WorkflowRunException) {
                 return responseFactory.error(ex.errorCode)
             }
@@ -680,19 +693,30 @@ class WorkflowController(
      * 查询指定工作流的历史运行列表（按开始时间倒序）。
      *
      * @param id 工作流唯一标识
+     * @param status 可选运行状态筛选（`RUNNING` / `SUCCEEDED` / `FAILED`）
+     * @param limit 返回条数上限（默认 `50`，最大 `200`）
      * @return 运行摘要列表，工作流不存在时返回 404
      */
-    @Operation(summary = "查询工作流运行列表", description = "需要管理员 Bearer 令牌鉴权；按开始时间倒序返回指定工作流的运行记录。")
+    @Operation(summary = "查询工作流运行列表", description = "需要管理员 Bearer 令牌鉴权；按开始时间倒序返回指定工作流的运行记录，支持状态与条数筛选。")
     @GetMapping("/{id}/runs")
     fun listWorkflowRuns(
         @Parameter(description = "工作流唯一标识")
         @PathVariable id: String,
+        @Parameter(description = "运行状态筛选（RUNNING / SUCCEEDED / FAILED）")
+        @RequestParam(required = false) status: String? = null,
+        @Parameter(description = "最大返回条数（1-200，默认 50）")
+        @RequestParam(required = false, defaultValue = "50") limit: Int = DEFAULT_RUNS_LIMIT,
     ): ApiResponse<List<WorkflowRunSummaryResponse>> {
         if (workflowMapper.findById(id) == null) {
             return responseFactory.error(WorkflowErrorCode.WORKFLOW_NOT_FOUND)
         }
+        val normalizedStatus = status?.trim()?.takeIf { it.isNotEmpty() }?.uppercase()
+        if (normalizedStatus != null && WorkflowRunStatus.entries.none { it.name == normalizedStatus }) {
+            return responseFactory.error(WorkflowErrorCode.INVALID_WORKFLOW_REQUEST)
+        }
+        val boundedLimit = limit.coerceIn(1, MAX_RUNS_LIMIT)
         return responseFactory.ok(
-            workflowRunMapper.listRunsByWorkflowId(id).map {
+            workflowRunMapper.listRunsByWorkflowId(id, normalizedStatus, boundedLimit).map {
                 WorkflowRunSummaryResponse(
                     runId = it.runId,
                     workflowId = it.workflowId,
@@ -876,6 +900,8 @@ class WorkflowController(
 
     companion object {
         private const val DEFAULT_HANDLE = "default"
+        private const val DEFAULT_RUNS_LIMIT = 50
+        private const val MAX_RUNS_LIMIT = 200
         private val NODE_LIST_TYPE = object : TypeReference<List<WorkflowNode>>() {}
         private val EDGE_LIST_TYPE = object : TypeReference<List<WorkflowEdge>>() {}
         private val OUTPUT_MAP_TYPE = object : TypeReference<Map<String, Any?>>() {}
