@@ -255,7 +255,9 @@ class WorkflowRunner(
         val incomingByTarget = edges.groupBy { it.target }
 
         while (true) {
-            val statusByNodeId = workflowRunMapper.listNodeRuns(runId).associate { it.nodeId to it.status }
+            val currentNodeRuns = workflowRunMapper.listNodeRuns(runId)
+            val nodeRunsById = currentNodeRuns.associateBy { it.nodeId }
+            val statusByNodeId = currentNodeRuns.associate { it.nodeId to it.status }
             if (statusByNodeId.values.any { it == WorkflowNodeStatus.FAILED.name }) {
                 break
             }
@@ -303,7 +305,7 @@ class WorkflowRunner(
                     continue
                 }
 
-                if (executeReadyNode(run.workflowId, runId, node)) {
+                if (executeReadyNode(run.workflowId, runId, node, incomingEdges, nodeRunsById)) {
                     progressed = true
                 }
             }
@@ -375,6 +377,8 @@ class WorkflowRunner(
         workflowId: String,
         runId: String,
         node: WorkflowNode,
+        incomingEdges: List<WorkflowEdge>,
+        nodeRunsById: Map<String, WorkflowNodeRunRecord>,
     ): Boolean {
         val now = Instant.now().epochSecond
         if (node.disabled) {
@@ -425,7 +429,7 @@ class WorkflowRunner(
             }
 
             WorkflowNodeTypes.DEVICE_SHELL -> {
-                dispatchShellNode(workflowId, runId, node, now)
+                dispatchShellNode(workflowId, runId, node, incomingEdges, nodeRunsById, now)
                 false
             }
 
@@ -467,10 +471,14 @@ class WorkflowRunner(
         workflowId: String,
         runId: String,
         node: WorkflowNode,
+        incomingEdges: List<WorkflowEdge>,
+        nodeRunsById: Map<String, WorkflowNodeRunRecord>,
         now: Long,
     ) {
-        val deviceId = (node.config["deviceId"] as? String)?.trim().orEmpty()
-        val script = (node.config["script"] as? String).orEmpty()
+        val rawDeviceId = (node.config["deviceId"] as? String)?.trim().orEmpty()
+        val rawScript = (node.config["script"] as? String).orEmpty()
+        val deviceId = resolveNodeExpressions(rawDeviceId, incomingEdges, nodeRunsById).trim()
+        val script = resolveNodeExpressions(rawScript, incomingEdges, nodeRunsById)
         val timeoutSeconds =
             (node.config["timeoutSeconds"] as? Number)?.toInt() ?: DeviceTaskDispatcher.DEFAULT_TIMEOUT_SECONDS
 
@@ -514,6 +522,93 @@ class WorkflowRunner(
                 startedAt = now,
                 finishedAt = now,
             )
+        }
+    }
+
+    /**
+     * 解析脚本或参数模板中的上下文变量表达式，支持 `{{ $input.<field> }}` 与 `{{ $nodes.<nodeId>.<field> }}`。
+     *
+     * 为避免破坏单行 Shell 命令拼接，`stdout` 与 `stderr` 在模板替换时自动裁剪末尾换行符（`\r`/`\n`）；
+     * 未命中的变量统一替换为空字符串。
+     *
+     * @param template 原始模板文本
+     * @param incomingEdges 当前节点的上游连线列表
+     * @param nodeRunsById 当前运行实例各节点记录映射
+     * @return 替换完成后的文本
+     */
+    private fun resolveNodeExpressions(
+        template: String,
+        incomingEdges: List<WorkflowEdge>,
+        nodeRunsById: Map<String, WorkflowNodeRunRecord>,
+    ): String {
+        if (!template.contains("{{")) {
+            return template
+        }
+        val parsedOutputs = HashMap<String, Map<String, Any?>>()
+        val defaultInputRun =
+            incomingEdges
+                .mapNotNull { nodeRunsById[it.source] }
+                .firstOrNull { it.status == WorkflowNodeStatus.SUCCEEDED.name }
+                ?: incomingEdges.mapNotNull { nodeRunsById[it.source] }.firstOrNull()
+
+        return EXPRESSION_REGEX.replace(template) { match ->
+            val expr = match.groupValues[1].trim()
+            val value = resolveSingleExpression(expr, defaultInputRun, nodeRunsById, parsedOutputs)
+            value ?: ""
+        }
+    }
+
+    private fun resolveSingleExpression(
+        expr: String,
+        defaultInputRun: WorkflowNodeRunRecord?,
+        nodeRunsById: Map<String, WorkflowNodeRunRecord>,
+        parsedOutputs: MutableMap<String, Map<String, Any?>>,
+    ): String? {
+        if (expr.startsWith("\$input.")) {
+            val field = expr.removePrefix("\$input.").trim()
+            return readNodeField(defaultInputRun, field, parsedOutputs)
+        }
+        val bracketMatch = NODES_BRACKET_REGEX.matchEntire(expr)
+        if (bracketMatch != null) {
+            val nodeId = bracketMatch.groupValues[1]
+            val field = bracketMatch.groupValues[2].trim()
+            return readNodeField(nodeRunsById[nodeId], field, parsedOutputs)
+        }
+        val dotMatch = NODES_DOT_REGEX.matchEntire(expr)
+        if (dotMatch != null) {
+            val nodeId = dotMatch.groupValues[1]
+            val field = dotMatch.groupValues[2].trim()
+            return readNodeField(nodeRunsById[nodeId], field, parsedOutputs)
+        }
+        return null
+    }
+
+    private fun readNodeField(
+        nodeRun: WorkflowNodeRunRecord?,
+        field: String,
+        parsedOutputs: MutableMap<String, Map<String, Any?>>,
+    ): String? {
+        if (nodeRun == null) {
+            return null
+        }
+        if (field == "status") {
+            return nodeRun.status
+        }
+        val outputMap =
+            parsedOutputs.getOrPut(nodeRun.nodeId) {
+                val json = nodeRun.outputJson
+                if (json.isNullOrBlank()) {
+                    emptyMap()
+                } else {
+                    runCatching { objectMapper.readValue(json, OUTPUT_MAP_TYPE) }.getOrDefault(emptyMap())
+                }
+            }
+        val raw = outputMap[field] ?: return null
+        val text = raw.toString()
+        return if (field == "stdout" || field == "stderr") {
+            text.trimEnd('\r', '\n')
+        } else {
+            text
         }
     }
 
@@ -625,8 +720,12 @@ class WorkflowRunner(
     }
 
     companion object {
+        private val EXPRESSION_REGEX = Regex("\\{\\{\\s*(.+?)\\s*}}")
+        private val NODES_DOT_REGEX = Regex("^\\\$nodes\\.([A-Za-z0-9_-]+)\\.(.+)$")
+        private val NODES_BRACKET_REGEX = Regex("^\\\$nodes\\[['\"]([^'\"]+)['\"]\\]\\.(.+)$")
         private val NODE_LIST_TYPE = object : TypeReference<List<WorkflowNode>>() {}
         private val EDGE_LIST_TYPE = object : TypeReference<List<WorkflowEdge>>() {}
+        private val OUTPUT_MAP_TYPE = object : TypeReference<Map<String, Any?>>() {}
     }
 }
 

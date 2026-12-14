@@ -37,6 +37,7 @@ import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -81,7 +82,7 @@ class WorkflowRunnerTest {
                     initSign(signPair.private)
                     update(wsPayload)
                 }.sign()
-        val shellRequestFuture = CompletableFuture<ByteArray>()
+        val shellRequests = LinkedBlockingQueue<ByteArray>()
         val binaryBuffer = ByteArrayOutputStream()
         val ws =
             client
@@ -103,7 +104,7 @@ class WorkflowRunnerTest {
                             data.get(bytes)
                             binaryBuffer.writeBytes(bytes)
                             if (last) {
-                                shellRequestFuture.complete(binaryBuffer.toByteArray())
+                                shellRequests.offer(binaryBuffer.toByteArray())
                                 binaryBuffer.reset()
                             }
                             return super.onBinary(webSocket, data, last)
@@ -218,7 +219,7 @@ class WorkflowRunnerTest {
         assertEquals("RUNNING", runData["status"].asString())
 
         // talon 收到 Shell 执行指令并回传结果，驱动工作流收敛为 SUCCEEDED
-        val dispatchedFrame = TalonFrame.parseFrom(shellRequestFuture.get(3, TimeUnit.SECONDS))
+        val dispatchedFrame = TalonFrame.parseFrom(requireNotNull(shellRequests.poll(3, TimeUnit.SECONDS)))
         assertTrue(dispatchedFrame.hasExecuteShellRequest())
         val taskId = dispatchedFrame.executeShellRequest.taskId
         assertEquals("echo workflow-ok", dispatchedFrame.executeShellRequest.script)
@@ -333,6 +334,118 @@ class WorkflowRunnerTest {
         val dualNodes = objectMapper.readTree(dualRunRes.body())["data"]["nodes"]
         assertEquals("SKIPPED", dualNodes.first { it["nodeId"].asString() == "t1" }["status"].asString())
         assertEquals("SUCCEEDED", dualNodes.first { it["nodeId"].asString() == "t2" }["status"].asString())
+
+        // 三节点串联测试：下游 device.shell 引用 {{ $input.stdout }} 与 {{ $nodes.s1.exitCode }}
+        val chainCreateRes =
+            postJson(
+                workflowsUri,
+                mapOf(
+                    "name" to "chain-expression-flow",
+                    "nodes" to
+                        listOf(
+                            mapOf("id" to "t1", "type" to "trigger.manual", "label" to "Start"),
+                            mapOf(
+                                "id" to "s1",
+                                "type" to "device.shell",
+                                "config" to mapOf("deviceId" to deviceKey, "script" to "echo upstream"),
+                            ),
+                            mapOf(
+                                "id" to "s2",
+                                "type" to "device.shell",
+                                "config" to
+                                    mapOf(
+                                        "deviceId" to deviceKey,
+                                        "script" to "echo got={{ \$input.stdout }}|code={{ \$nodes.s1.exitCode }}",
+                                    ),
+                            ),
+                        ),
+                    "edges" to
+                        listOf(
+                            mapOf("id" to "e1", "source" to "t1", "target" to "s1"),
+                            mapOf("id" to "e2", "source" to "s1", "target" to "s2"),
+                        ),
+                ),
+                adminToken,
+            )
+        assertEquals(201, chainCreateRes.statusCode())
+        val chainId = objectMapper.readTree(chainCreateRes.body())["data"]["id"].asString()
+        val chainRunRes =
+            postJson(
+                URI.create("http://localhost:$port/api/v1/workflows/$chainId/runs"),
+                emptyMap<String, Any>(),
+                adminToken,
+            )
+        assertEquals(201, chainRunRes.statusCode())
+
+        val s1Frame = TalonFrame.parseFrom(requireNotNull(shellRequests.poll(3, TimeUnit.SECONDS)))
+        assertEquals("echo upstream", s1Frame.executeShellRequest.script)
+        val s1TaskId = s1Frame.executeShellRequest.taskId
+        ws
+            .sendBinary(
+                ByteBuffer.wrap(
+                    talonFrame {
+                        protocolVersion = 1
+                        id = s1TaskId
+                        this.timestamp = Instant.now().epochSecond
+                        executeShellResult =
+                            executeShellResult {
+                                this.taskId = s1TaskId
+                                exitCode = 0
+                                stdout = "upstream-val\r\n"
+                                stderr = ""
+                                error = ""
+                                finishedAt = Instant.now().epochSecond
+                            }
+                    }.toByteArray(),
+                ),
+                true,
+            ).join()
+
+        val s2Frame = TalonFrame.parseFrom(requireNotNull(shellRequests.poll(3, TimeUnit.SECONDS)))
+        assertEquals("echo got=upstream-val|code=0", s2Frame.executeShellRequest.script)
+        val s2TaskId = s2Frame.executeShellRequest.taskId
+        ws
+            .sendBinary(
+                ByteBuffer.wrap(
+                    talonFrame {
+                        protocolVersion = 1
+                        id = s2TaskId
+                        this.timestamp = Instant.now().epochSecond
+                        executeShellResult =
+                            executeShellResult {
+                                this.taskId = s2TaskId
+                                exitCode = 0
+                                stdout = "got=upstream-val|code=0\n"
+                                stderr = ""
+                                error = ""
+                                finishedAt = Instant.now().epochSecond
+                            }
+                    }.toByteArray(),
+                ),
+                true,
+            ).join()
+
+        val chainRunId = objectMapper.readTree(chainRunRes.body())["data"]["runId"].asString()
+        val chainDetailUri = URI.create("http://localhost:$port/api/v1/workflows/$chainId/runs/$chainRunId")
+        val chainDeadline = System.currentTimeMillis() + 3000
+        var chainStatus = ""
+        while (System.currentTimeMillis() < chainDeadline) {
+            val res =
+                client.send(
+                    HttpRequest
+                        .newBuilder(chainDetailUri)
+                        .header("Authorization", "Bearer $adminToken")
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString(),
+                )
+            chainStatus = objectMapper.readTree(res.body())["data"]["status"].asString()
+            if (chainStatus == "SUCCEEDED") {
+                break
+            }
+            Thread.sleep(20)
+        }
+        assertEquals("SUCCEEDED", chainStatus)
 
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
     }
