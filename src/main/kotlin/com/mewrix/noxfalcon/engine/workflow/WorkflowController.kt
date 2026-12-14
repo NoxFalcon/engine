@@ -302,6 +302,35 @@ data class WorkflowRunSummaryResponse(
 )
 
 /**
+ * 全局工作流运行摘要响应载荷（附带工作流名称）。
+ *
+ * @property runId 运行实例唯一标识
+ * @property workflowId 所属工作流 ID
+ * @property workflowName 所属工作流名称
+ * @property status 运行状态
+ * @property error 失败原因（可选）
+ * @property startedAt 开始时间（Unix 秒）
+ * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
+ */
+@Schema(description = "全局工作流运行摘要")
+data class GlobalWorkflowRunSummaryResponse(
+    @field:Schema(description = "运行实例唯一标识")
+    val runId: String,
+    @field:Schema(description = "所属工作流 ID")
+    val workflowId: String,
+    @field:Schema(description = "所属工作流名称")
+    val workflowName: String,
+    @field:Schema(description = "运行状态", example = "SUCCEEDED")
+    val status: String,
+    @field:Schema(description = "失败原因", nullable = true)
+    val error: String?,
+    @field:Schema(description = "开始时间（Unix 秒级时间戳）")
+    val startedAt: Long,
+    @field:Schema(description = "结束时间（Unix 秒级时间戳）", nullable = true)
+    val finishedAt: Long?,
+)
+
+/**
  * 节点运行状态响应载荷。
  *
  * @property nodeId 节点 ID
@@ -504,6 +533,45 @@ class WorkflowController(
                 ),
             ),
         )
+
+    /**
+     * 跨工作流查询全局运行历史（按开始时间倒序），供全局运行中心视图使用。
+     *
+     * @param status 可选运行状态筛选（`RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED`）
+     * @param workflowId 可选所属工作流 ID 筛选
+     * @param limit 返回条数上限（默认 `50`，最大 `200`）
+     * @return 全局运行摘要列表
+     */
+    @Operation(summary = "查询全局运行历史", description = "需要管理员 Bearer 令牌鉴权；跨工作流按开始时间倒序返回运行记录，支持状态与工作流过滤。")
+    @GetMapping("/runs")
+    fun listAllWorkflowRuns(
+        @Parameter(description = "运行状态筛选（RUNNING / SUCCEEDED / FAILED / CANCELLED）")
+        @RequestParam(required = false) status: String? = null,
+        @Parameter(description = "按工作流 ID 筛选")
+        @RequestParam(required = false) workflowId: String? = null,
+        @Parameter(description = "最大返回条数（1-200，默认 50）")
+        @RequestParam(required = false, defaultValue = "50") limit: Int = DEFAULT_RUNS_LIMIT,
+    ): ApiResponse<List<GlobalWorkflowRunSummaryResponse>> {
+        val normalizedStatus = status?.trim()?.takeIf { it.isNotEmpty() }?.uppercase()
+        if (normalizedStatus != null && WorkflowRunStatus.entries.none { it.name == normalizedStatus }) {
+            return responseFactory.error(WorkflowErrorCode.INVALID_WORKFLOW_REQUEST)
+        }
+        val normalizedWorkflowId = workflowId?.trim()?.takeIf { it.isNotEmpty() }
+        val boundedLimit = limit.coerceIn(1, MAX_RUNS_LIMIT)
+        return responseFactory.ok(
+            workflowRunMapper.listAllRuns(normalizedStatus, normalizedWorkflowId, boundedLimit).map {
+                GlobalWorkflowRunSummaryResponse(
+                    runId = it.runId,
+                    workflowId = it.workflowId,
+                    workflowName = it.workflowName,
+                    status = it.status,
+                    error = it.error,
+                    startedAt = it.startedAt,
+                    finishedAt = it.finishedAt,
+                )
+            },
+        )
+    }
 
     /**
      * 按最近更新时间倒序查询全部工作流列表。

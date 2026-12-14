@@ -622,6 +622,22 @@ class WorkflowRunnerTest {
         assertTrue(cancelWsFrame.hasCancelTaskRequest())
         assertEquals(execReqFrame.executeShellRequest.taskId, cancelWsFrame.cancelTaskRequest.taskId)
 
+        // 全局运行历史接口支持按状态过滤并附带 workflowName
+        val globalCancelledRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(URI.create("http://localhost:$port/api/v1/workflows/runs?status=CANCELLED&limit=10"))
+                    .header("Authorization", "Bearer $adminToken")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, globalCancelledRes.statusCode())
+        val globalRuns = objectMapper.readTree(globalCancelledRes.body())["data"]
+        assertTrue(globalRuns.size() >= 1)
+        assertEquals("cancel-flow", globalRuns[0]["workflowName"].asString())
+        assertEquals("CANCELLED", globalRuns[0]["status"].asString())
+
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
     }
 

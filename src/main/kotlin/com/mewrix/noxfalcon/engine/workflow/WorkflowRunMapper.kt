@@ -47,6 +47,27 @@ data class WorkflowRunRecord(
 )
 
 /**
+ * 全局工作流运行摘要记录（关联工作流名称），供全局运行历史视图使用。
+ *
+ * @property runId 运行实例唯一标识（UUID）
+ * @property workflowId 所属工作流 ID
+ * @property workflowName 所属工作流名称
+ * @property status 运行状态
+ * @property error 失败原因（可选）
+ * @property startedAt 开始时间（Unix 秒）
+ * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
+ */
+data class WorkflowGlobalRunRecord(
+    val runId: String,
+    val workflowId: String,
+    val workflowName: String,
+    val status: String,
+    val error: String?,
+    val startedAt: Long,
+    val finishedAt: Long?,
+)
+
+/**
  * 工作流节点运行记录，对应 `data.db` 的 `workflow_node_runs` 表。
  *
  * @property runId 所属运行实例 ID
@@ -156,6 +177,39 @@ interface WorkflowRunMapper {
         @Param("status") status: String? = null,
         @Param("limit") limit: Int = DEFAULT_RUNS_LIMIT,
     ): List<WorkflowRunRecord>
+
+    /**
+     * 跨工作流查询全局运行历史（按开始时间倒序），支持状态、工作流 ID 与条数过滤。
+     *
+     * @param status 可选运行状态筛选
+     * @param workflowId 可选所属工作流 ID 筛选
+     * @param limit 最大返回条数
+     * @return 全局运行摘要列表
+     */
+    @Select(
+        """
+        <script>
+        SELECT r.run_id, r.workflow_id, w.name AS workflow_name, r.status, r.error, r.started_at, r.finished_at
+        FROM workflow_runs r
+        INNER JOIN workflows w ON r.workflow_id = w.id
+        <where>
+            <if test="status != null">
+                r.status = #{status}
+            </if>
+            <if test="workflowId != null">
+                AND r.workflow_id = #{workflowId}
+            </if>
+        </where>
+        ORDER BY r.started_at DESC, r.rowid DESC
+        LIMIT #{limit}
+        </script>
+        """,
+    )
+    fun listAllRuns(
+        @Param("status") status: String? = null,
+        @Param("workflowId") workflowId: String? = null,
+        @Param("limit") limit: Int = DEFAULT_RUNS_LIMIT,
+    ): List<WorkflowGlobalRunRecord>
 
     /**
      * 收敛工作流运行实例为终态。
