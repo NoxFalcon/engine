@@ -441,6 +441,50 @@ interface WorkflowRunMapper {
         @Param("finishedAt") finishedAt: Long,
     ): Int
 
+    /**
+     * 将启动前遗留的未结束节点收敛为终态（`RUNNING` 记为 `FAILED`，`PENDING` 记为 `SKIPPED`）。
+     *
+     * @param error 运行中节点的错误描述
+     * @param finishedAt 收敛时间戳（Unix 秒）
+     * @return 受影响行数
+     */
+    @Update(
+        """
+        UPDATE workflow_node_runs
+        SET status = CASE WHEN status = 'RUNNING' THEN 'FAILED' ELSE 'SKIPPED' END,
+            error = CASE WHEN status = 'RUNNING' THEN #{error} ELSE error END,
+            started_at = COALESCE(started_at, #{finishedAt}),
+            finished_at = #{finishedAt}
+        WHERE finished_at IS NULL
+          AND status IN ('RUNNING', 'PENDING')
+        """,
+    )
+    fun failIncompleteNodeRuns(
+        @Param("error") error: String,
+        @Param("finishedAt") finishedAt: Long,
+    ): Int
+
+    /**
+     * 将启动前遗留的未结束工作流运行实例收敛为 `FAILED`。
+     *
+     * @param error 错误描述
+     * @param finishedAt 收敛时间戳（Unix 秒）
+     * @return 受影响行数
+     */
+    @Update(
+        """
+        UPDATE workflow_runs
+        SET status = 'FAILED',
+            error = #{error},
+            finished_at = #{finishedAt}
+        WHERE finished_at IS NULL
+        """,
+    )
+    fun failIncompleteRuns(
+        @Param("error") error: String,
+        @Param("finishedAt") finishedAt: Long,
+    ): Int
+
     companion object {
         const val DEFAULT_RUNS_LIMIT = 50
     }

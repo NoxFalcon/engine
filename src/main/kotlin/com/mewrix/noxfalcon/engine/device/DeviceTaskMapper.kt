@@ -164,4 +164,25 @@ interface DeviceTaskMapper {
         @Param("error") error: String?,
         @Param("finishedAt") finishedAt: Long,
     ): Int
+
+    /**
+     * 将启动前遗留的未完成设备任务收敛为 `FAILED`。
+     *
+     * @param error 错误描述
+     * @param finishedAt 收敛时间戳（Unix 秒）
+     * @return 受影响行数
+     */
+    @Update(
+        """
+        UPDATE device_tasks
+        SET status = 'FAILED',
+            error = #{error},
+            finished_at = #{finishedAt}
+        WHERE finished_at IS NULL
+        """,
+    )
+    fun failIncompleteTasks(
+        @Param("error") error: String,
+        @Param("finishedAt") finishedAt: Long,
+    ): Int
 }

@@ -3,6 +3,9 @@ package com.mewrix.noxfalcon.engine.device
 import com.mewrix.noxfalcon.protocol.talon.v1.cancelTaskRequest
 import com.mewrix.noxfalcon.protocol.talon.v1.executeShellRequest
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
+import org.slf4j.LoggerFactory
+import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
 import java.time.Instant
 import java.util.UUID
@@ -16,6 +19,26 @@ class DeviceTaskDispatcher(
     private val deviceTaskMapper: DeviceTaskMapper,
     private val talonWebSocketHandler: TalonWebSocketHandler,
 ) {
+    private val log = LoggerFactory.getLogger(javaClass)
+
+    /**
+     * 服务启动就绪时收敛遗留的未完成设备任务，避免因异常退出导致任务永久悬挂。
+     *
+     * @return 被收敛为 `FAILED` 的任务数量
+     */
+    @EventListener(ApplicationReadyEvent::class)
+    fun recoverIncompleteTasks(): Int {
+        val recovered =
+            deviceTaskMapper.failIncompleteTasks(
+                error = STARTUP_RECOVERY_ERROR,
+                finishedAt = Instant.now().epochSecond,
+            )
+        if (recovered > 0) {
+            log.warn("Recovered {} incomplete device task(s) on startup", recovered)
+        }
+        return recovered
+    }
+
     /**
      * 向指定在线设备下发 Shell 脚本执行任务。
      *
@@ -115,5 +138,6 @@ class DeviceTaskDispatcher(
     companion object {
         const val ACTION_SHELL = "shell"
         const val DEFAULT_TIMEOUT_SECONDS = 60
+        const val STARTUP_RECOVERY_ERROR = "Engine restarted before task completed"
     }
 }

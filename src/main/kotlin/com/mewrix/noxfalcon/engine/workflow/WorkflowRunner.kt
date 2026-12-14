@@ -5,6 +5,7 @@ import com.mewrix.noxfalcon.engine.device.DeviceTaskDispatcher
 import com.mewrix.noxfalcon.engine.device.DeviceTaskOutputChunkEvent
 import com.mewrix.noxfalcon.engine.device.DeviceTaskStatus
 import org.slf4j.LoggerFactory
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
@@ -38,6 +39,34 @@ class WorkflowRunner(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val runLocks = ConcurrentHashMap<String, ReentrantLock>()
+
+    /**
+     * 服务启动就绪时收敛遗留的未结束工作流运行与节点记录，防止因异常退出导致运行永久悬挂。
+     *
+     * @return 被收敛为 `FAILED` 的工作流运行实例数量
+     */
+    @EventListener(ApplicationReadyEvent::class)
+    fun recoverIncompleteRuns(): Int {
+        val now = Instant.now().epochSecond
+        val recoveredNodes =
+            workflowRunMapper.failIncompleteNodeRuns(
+                error = STARTUP_RECOVERY_ERROR,
+                finishedAt = now,
+            )
+        val recoveredRuns =
+            workflowRunMapper.failIncompleteRuns(
+                error = STARTUP_RECOVERY_ERROR,
+                finishedAt = now,
+            )
+        if (recoveredRuns > 0 || recoveredNodes > 0) {
+            log.warn(
+                "Recovered {} incomplete workflow run(s) and {} node run(s) on startup",
+                recoveredRuns,
+                recoveredNodes,
+            )
+        }
+        return recoveredRuns
+    }
 
     /**
      * 触发指定工作流运行，校验无环后创建运行实例并推进可执行节点。
@@ -984,6 +1013,7 @@ class WorkflowRunner(
     }
 
     companion object {
+        private const val STARTUP_RECOVERY_ERROR = "Engine restarted before workflow run completed"
         private val EXPRESSION_REGEX = Regex("\\{\\{\\s*(.+?)\\s*}}")
         private val NODES_DOT_REGEX = Regex("^\\\$nodes\\.([A-Za-z0-9_-]+)\\.(.+)$")
         private val NODES_BRACKET_REGEX = Regex("^\\\$nodes\\[['\"]([^'\"]+)['\"]\\]\\.(.+)$")

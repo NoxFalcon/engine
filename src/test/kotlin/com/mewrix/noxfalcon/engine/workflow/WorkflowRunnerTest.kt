@@ -3,6 +3,9 @@ package com.mewrix.noxfalcon.engine.workflow
 import com.mewrix.noxfalcon.engine.AppContextConfiguration
 import com.mewrix.noxfalcon.engine.account.AdminAccountInitializer
 import com.mewrix.noxfalcon.engine.device.DeviceRegistry
+import com.mewrix.noxfalcon.engine.device.DeviceTaskDispatcher
+import com.mewrix.noxfalcon.engine.device.DeviceTaskMapper
+import com.mewrix.noxfalcon.engine.device.DeviceTaskStatus
 import com.mewrix.noxfalcon.engine.device.TalonRequestVerifier
 import com.mewrix.noxfalcon.engine.device.TalonWebSocketHandler
 import com.mewrix.noxfalcon.protocol.talon.v1.ShellOutputStream
@@ -11,6 +14,7 @@ import com.mewrix.noxfalcon.protocol.talon.v1.executeShellOutputChunk
 import com.mewrix.noxfalcon.protocol.talon.v1.executeShellResult
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -35,6 +39,7 @@ import java.security.KeyPairGenerator
 import java.security.Signature
 import java.time.Instant
 import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.LinkedBlockingQueue
@@ -57,6 +62,21 @@ class WorkflowRunnerTest {
 
     @Autowired
     lateinit var talonWebSocketHandler: TalonWebSocketHandler
+
+    @Autowired
+    lateinit var workflowMapper: WorkflowMapper
+
+    @Autowired
+    lateinit var workflowRunMapper: WorkflowRunMapper
+
+    @Autowired
+    lateinit var workflowRunner: WorkflowRunner
+
+    @Autowired
+    lateinit var deviceTaskMapper: DeviceTaskMapper
+
+    @Autowired
+    lateinit var deviceTaskDispatcher: DeviceTaskDispatcher
 
     private val client = HttpClient.newHttpClient()
 
@@ -673,6 +693,80 @@ class WorkflowRunnerTest {
         assertEquals("Release v1.0", namedRunData["runName"].asString())
 
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
+    }
+
+    @Test
+    fun `recovers leftover incomplete runs and device tasks on startup`() {
+        val signPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val encPair = KeyPairGenerator.getInstance("X25519").generateKeyPair()
+        val deviceKey = Base64.getUrlEncoder().withoutPadding().encodeToString(signPair.public.encoded)
+        val encKey = Base64.getUrlEncoder().withoutPadding().encodeToString(encPair.public.encoded)
+        deviceRegistry.registerIfAbsent(deviceKey, encKey, "recovery-node")
+
+        val now = Instant.now().epochSecond
+        val taskId = UUID.randomUUID().toString()
+        deviceTaskMapper.insert(
+            taskId = taskId,
+            devicePublicKey = deviceKey,
+            action = DeviceTaskDispatcher.ACTION_SHELL,
+            script = "sleep 10",
+            timeoutSeconds = 30,
+            status = DeviceTaskStatus.DISPATCHED.name,
+            createdAt = now,
+        )
+
+        val workflowId = UUID.randomUUID().toString()
+        workflowMapper.insert(
+            id = workflowId,
+            name = "recovery-flow",
+            description = null,
+            nodesJson = "[]",
+            edgesJson = "[]",
+            active = true,
+            createdAt = now,
+            updatedAt = now,
+        )
+        val runId = UUID.randomUUID().toString()
+        workflowRunMapper.insertRun(
+            runId = runId,
+            workflowId = workflowId,
+            runNumber = 1,
+            runName = "#1",
+            status = WorkflowRunStatus.RUNNING.name,
+            startedAt = now,
+        )
+        workflowRunMapper.insertNodeRun(
+            runId = runId,
+            nodeId = "n-running",
+            nodeType = WorkflowNodeTypes.DEVICE_SHELL,
+            status = WorkflowNodeStatus.RUNNING.name,
+        )
+        workflowRunMapper.insertNodeRun(
+            runId = runId,
+            nodeId = "n-pending",
+            nodeType = WorkflowNodeTypes.DEVICE_SHELL,
+            status = WorkflowNodeStatus.PENDING.name,
+        )
+
+        assertTrue(deviceTaskDispatcher.recoverIncompleteTasks() >= 1)
+        assertTrue(workflowRunner.recoverIncompleteRuns() >= 1)
+
+        val recoveredTask = deviceTaskMapper.findByTaskId(taskId)
+        assertNotNull(recoveredTask)
+        assertEquals(DeviceTaskStatus.FAILED.name, recoveredTask?.status)
+        assertNotNull(recoveredTask?.finishedAt)
+        assertEquals(DeviceTaskDispatcher.STARTUP_RECOVERY_ERROR, recoveredTask?.error)
+
+        val recoveredRun = workflowRunMapper.findRunById(runId)
+        assertNotNull(recoveredRun)
+        assertEquals(WorkflowRunStatus.FAILED.name, recoveredRun?.status)
+        assertNotNull(recoveredRun?.finishedAt)
+
+        val nodeRuns = workflowRunMapper.listNodeRuns(runId).associateBy { it.nodeId }
+        assertEquals(WorkflowNodeStatus.FAILED.name, nodeRuns["n-running"]?.status)
+        assertNotNull(nodeRuns["n-running"]?.finishedAt)
+        assertEquals(WorkflowNodeStatus.SKIPPED.name, nodeRuns["n-pending"]?.status)
+        assertNotNull(nodeRuns["n-pending"]?.finishedAt)
     }
 
     private fun loginAsAdmin(): String {
