@@ -174,6 +174,36 @@ class WorkflowRunnerTest {
         assertEquals(201, createRes.statusCode())
         val workflowId = objectMapper.readTree(createRes.body())["data"]["id"].asString()
 
+        // 订阅工作流 SSE 事件流，验证运行启动、节点推进与终态完成事件实时推送
+        val sseConnected = CompletableFuture<Unit>()
+        val sseCompleted = CompletableFuture<List<String>>()
+        val sseClient = HttpClient.newHttpClient()
+        val sseReq =
+            HttpRequest
+                .newBuilder(URI.create("http://localhost:$port/api/v1/workflows/$workflowId/events"))
+                .header("Authorization", "Bearer $adminToken")
+                .GET()
+                .build()
+        sseClient
+            .sendAsync(sseReq, HttpResponse.BodyHandlers.ofLines())
+            .thenAccept { sseRes ->
+                assertEquals(200, sseRes.statusCode())
+                val events = ArrayList<String>()
+                val iterator = sseRes.body().iterator()
+                while (iterator.hasNext()) {
+                    val line = iterator.next()
+                    events.add(line)
+                    if (line.contains("event:connected")) {
+                        sseConnected.complete(Unit)
+                    }
+                    if (line.contains("event:run.completed")) {
+                        sseCompleted.complete(events)
+                        break
+                    }
+                }
+            }
+        sseConnected.get(3, TimeUnit.SECONDS)
+
         val runRes =
             postJson(
                 URI.create("http://localhost:$port/api/v1/workflows/$workflowId/runs"),
@@ -234,6 +264,12 @@ class WorkflowRunnerTest {
         val shellNode = finalData["nodes"].first { it["nodeId"].asString() == "n2" }
         assertEquals("SUCCEEDED", shellNode["status"].asString())
         assertEquals("workflow-ok\n", shellNode["output"]["stdout"].asString())
+
+        val sseLines = sseCompleted.get(3, TimeUnit.SECONDS)
+        val sseText = sseLines.joinToString("\n")
+        assertTrue(sseText.contains("event:run.started"), "sse=$sseText")
+        assertTrue(sseText.contains("event:node.updated"), "sse=$sseText")
+        assertTrue(sseText.contains("event:run.completed"), "sse=$sseText")
 
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
     }

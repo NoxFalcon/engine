@@ -4,6 +4,7 @@ import com.mewrix.noxfalcon.engine.device.DeviceTaskCompletedEvent
 import com.mewrix.noxfalcon.engine.device.DeviceTaskDispatcher
 import com.mewrix.noxfalcon.engine.device.DeviceTaskStatus
 import org.slf4j.LoggerFactory
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
 import tools.jackson.core.type.TypeReference
@@ -32,6 +33,7 @@ class WorkflowRunner(
     private val workflowRunMapper: WorkflowRunMapper,
     private val deviceTaskDispatcher: DeviceTaskDispatcher,
     private val objectMapper: ObjectMapper,
+    private val eventPublisher: ApplicationEventPublisher,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val runLocks = ConcurrentHashMap<String, ReentrantLock>()
@@ -74,6 +76,15 @@ class WorkflowRunner(
             status = WorkflowRunStatus.RUNNING.name,
             startedAt = now,
         )
+        eventPublisher.publishEvent(
+            WorkflowRunEvent(
+                type = WorkflowRunEventType.RUN_STARTED,
+                workflowId = workflowId,
+                runId = runId,
+                status = WorkflowRunStatus.RUNNING.name,
+                startedAt = now,
+            ),
+        )
         val activeTriggerIds = resolveActiveTriggerIds(nodes, triggerNodeId)
         for ((id, type) in nodes) {
             val initialStatus =
@@ -88,6 +99,15 @@ class WorkflowRunner(
                 nodeType = type,
                 status = initialStatus,
             )
+            if (initialStatus == WorkflowNodeStatus.SKIPPED.name) {
+                publishNodeEvent(
+                    workflowId = workflowId,
+                    runId = runId,
+                    nodeId = id,
+                    nodeType = type,
+                    status = initialStatus,
+                )
+            }
         }
 
         advanceRun(runId, nodes, edges)
@@ -136,22 +156,34 @@ class WorkflowRunner(
                 } else {
                     WorkflowNodeStatus.FAILED.name
                 }
-            val outputJson =
-                objectMapper.writeValueAsString(
-                    mapOf(
-                        "exitCode" to task.exitCode,
-                        "stdout" to (task.stdout ?: ""),
-                        "stderr" to (task.stderr ?: ""),
-                    ),
+            val output =
+                mapOf(
+                    "exitCode" to task.exitCode,
+                    "stdout" to (task.stdout ?: ""),
+                    "stderr" to (task.stderr ?: ""),
                 )
+            val outputJson = objectMapper.writeValueAsString(output)
             val finishedAt = task.finishedAt ?: Instant.now().epochSecond
+            val startedAt = nodeRun.startedAt ?: finishedAt
             workflowRunMapper.completeNodeRun(
                 runId = run.runId,
                 nodeId = nodeRun.nodeId,
                 status = status,
                 outputJson = outputJson,
                 error = task.error,
-                startedAt = nodeRun.startedAt ?: finishedAt,
+                startedAt = startedAt,
+                finishedAt = finishedAt,
+            )
+            publishNodeEvent(
+                workflowId = run.workflowId,
+                runId = run.runId,
+                nodeId = nodeRun.nodeId,
+                nodeType = nodeRun.nodeType,
+                taskId = nodeRun.taskId,
+                status = status,
+                output = output,
+                error = task.error,
+                startedAt = startedAt,
                 finishedAt = finishedAt,
             )
             advanceRunLocked(run.runId, nodes, edges)
@@ -232,11 +264,20 @@ class WorkflowRunner(
                         startedAt = now,
                         finishedAt = now,
                     )
+                    publishNodeEvent(
+                        workflowId = run.workflowId,
+                        runId = runId,
+                        nodeId = node.id,
+                        nodeType = node.type,
+                        status = WorkflowNodeStatus.SKIPPED.name,
+                        startedAt = now,
+                        finishedAt = now,
+                    )
                     progressed = true
                     continue
                 }
 
-                if (executeReadyNode(runId, node)) {
+                if (executeReadyNode(run.workflowId, runId, node)) {
                     progressed = true
                 }
             }
@@ -253,22 +294,44 @@ class WorkflowRunner(
                 it.status == WorkflowNodeStatus.RUNNING.name
             }
         if (failedNode != null && !hasActive) {
+            val finishedAt = Instant.now().epochSecond
+            val error = failedNode.error ?: "Node ${failedNode.nodeId} failed"
             workflowRunMapper.completeRun(
                 runId = runId,
                 status = WorkflowRunStatus.FAILED.name,
-                error = failedNode.error ?: "Node ${failedNode.nodeId} failed",
-                finishedAt = Instant.now().epochSecond,
+                error = error,
+                finishedAt = finishedAt,
+            )
+            eventPublisher.publishEvent(
+                WorkflowRunEvent(
+                    type = WorkflowRunEventType.RUN_COMPLETED,
+                    workflowId = run.workflowId,
+                    runId = runId,
+                    status = WorkflowRunStatus.FAILED.name,
+                    error = error,
+                    finishedAt = finishedAt,
+                ),
             )
             runLocks.remove(runId)
         } else if (finalNodeRuns.all {
                 it.status == WorkflowNodeStatus.SUCCEEDED.name || it.status == WorkflowNodeStatus.SKIPPED.name
             }
         ) {
+            val finishedAt = Instant.now().epochSecond
             workflowRunMapper.completeRun(
                 runId = runId,
                 status = WorkflowRunStatus.SUCCEEDED.name,
                 error = null,
-                finishedAt = Instant.now().epochSecond,
+                finishedAt = finishedAt,
+            )
+            eventPublisher.publishEvent(
+                WorkflowRunEvent(
+                    type = WorkflowRunEventType.RUN_COMPLETED,
+                    workflowId = run.workflowId,
+                    runId = runId,
+                    status = WorkflowRunStatus.SUCCEEDED.name,
+                    finishedAt = finishedAt,
+                ),
             )
             runLocks.remove(runId)
         }
@@ -277,11 +340,13 @@ class WorkflowRunner(
     /**
      * 执行单个就绪节点，返回是否同步推进了终态（触发下一轮扫描）。
      *
+     * @param workflowId 所属工作流 ID
      * @param runId 运行实例 ID
      * @param node 就绪节点定义
      * @return 若节点同步结束（如触发器或禁用节点）返回 `true`，异步等待回执或失败返回 `false`
      */
     private fun executeReadyNode(
+        workflowId: String,
         runId: String,
         node: WorkflowNode,
     ): Boolean {
@@ -293,6 +358,15 @@ class WorkflowRunner(
                 status = WorkflowNodeStatus.SKIPPED.name,
                 outputJson = null,
                 error = null,
+                startedAt = now,
+                finishedAt = now,
+            )
+            publishNodeEvent(
+                workflowId = workflowId,
+                runId = runId,
+                nodeId = node.id,
+                nodeType = node.type,
+                status = WorkflowNodeStatus.SKIPPED.name,
                 startedAt = now,
                 finishedAt = now,
             )
@@ -312,21 +386,41 @@ class WorkflowRunner(
                     startedAt = now,
                     finishedAt = now,
                 )
+                publishNodeEvent(
+                    workflowId = workflowId,
+                    runId = runId,
+                    nodeId = node.id,
+                    nodeType = node.type,
+                    status = WorkflowNodeStatus.SUCCEEDED.name,
+                    startedAt = now,
+                    finishedAt = now,
+                )
                 true
             }
 
             WorkflowNodeTypes.DEVICE_SHELL -> {
-                dispatchShellNode(runId, node, now)
+                dispatchShellNode(workflowId, runId, node, now)
                 false
             }
 
             else -> {
+                val error = "Unsupported node type: ${node.type}"
                 workflowRunMapper.completeNodeRun(
                     runId = runId,
                     nodeId = node.id,
                     status = WorkflowNodeStatus.FAILED.name,
                     outputJson = null,
-                    error = "Unsupported node type: ${node.type}",
+                    error = error,
+                    startedAt = now,
+                    finishedAt = now,
+                )
+                publishNodeEvent(
+                    workflowId = workflowId,
+                    runId = runId,
+                    nodeId = node.id,
+                    nodeType = node.type,
+                    status = WorkflowNodeStatus.FAILED.name,
+                    error = error,
                     startedAt = now,
                     finishedAt = now,
                 )
@@ -338,11 +432,13 @@ class WorkflowRunner(
     /**
      * 解析 `device.shell` 节点配置并通过 [DeviceTaskDispatcher] 下发给在线设备。
      *
+     * @param workflowId 所属工作流 ID
      * @param runId 运行实例 ID
      * @param node `device.shell` 节点定义
      * @param now 当前时间（Unix 秒）
      */
     private fun dispatchShellNode(
+        workflowId: String,
         runId: String,
         node: WorkflowNode,
         now: Long,
@@ -361,18 +457,67 @@ class WorkflowRunner(
                 taskId = task.taskId,
                 startedAt = now,
             )
+            publishNodeEvent(
+                workflowId = workflowId,
+                runId = runId,
+                nodeId = node.id,
+                nodeType = node.type,
+                taskId = task.taskId,
+                status = WorkflowNodeStatus.RUNNING.name,
+                startedAt = now,
+            )
         } catch (ex: Exception) {
             log.warn("Failed to dispatch node={} in workflow run={}", node.id, runId, ex)
+            val error = ex.message ?: "Failed to dispatch node"
             workflowRunMapper.completeNodeRun(
                 runId = runId,
                 nodeId = node.id,
                 status = WorkflowNodeStatus.FAILED.name,
                 outputJson = null,
-                error = ex.message ?: "Failed to dispatch node",
+                error = error,
+                startedAt = now,
+                finishedAt = now,
+            )
+            publishNodeEvent(
+                workflowId = workflowId,
+                runId = runId,
+                nodeId = node.id,
+                nodeType = node.type,
+                status = WorkflowNodeStatus.FAILED.name,
+                error = error,
                 startedAt = now,
                 finishedAt = now,
             )
         }
+    }
+
+    private fun publishNodeEvent(
+        workflowId: String,
+        runId: String,
+        nodeId: String,
+        nodeType: String,
+        status: String,
+        taskId: String? = null,
+        output: Map<String, Any?>? = null,
+        error: String? = null,
+        startedAt: Long? = null,
+        finishedAt: Long? = null,
+    ) {
+        eventPublisher.publishEvent(
+            WorkflowRunEvent(
+                type = WorkflowRunEventType.NODE_UPDATED,
+                workflowId = workflowId,
+                runId = runId,
+                status = status,
+                nodeId = nodeId,
+                nodeType = nodeType,
+                taskId = taskId,
+                output = output,
+                error = error,
+                startedAt = startedAt,
+                finishedAt = finishedAt,
+            ),
+        )
     }
 
     private fun resolveActiveTriggerIds(

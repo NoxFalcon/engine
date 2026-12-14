@@ -10,6 +10,8 @@ import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.ObjectMapper
@@ -277,6 +280,7 @@ class WorkflowController(
     private val workflowRunMapper: WorkflowRunMapper,
     private val workflowRunner: WorkflowRunner,
     private val workflowTriggerEngine: WorkflowTriggerEngine,
+    private val workflowRunEventBroadcaster: WorkflowRunEventBroadcaster,
     private val objectMapper: ObjectMapper,
     private val responseFactory: ApiResponseFactory,
 ) {
@@ -502,6 +506,33 @@ class WorkflowController(
             workflowRunner.getRunDetail(id, runId)
                 ?: return responseFactory.error(WorkflowErrorCode.WORKFLOW_RUN_NOT_FOUND)
         return responseFactory.ok(toRunDetailResponse(detail))
+    }
+
+    /**
+     * 订阅指定工作流的实时执行事件流（SSE），实时推送运行与节点状态变化。
+     *
+     * @param id 工作流唯一标识
+     * @param runId 可选运行实例过滤 ID
+     * @return SSE 事件流；工作流不存在时返回 404 JSON 错误响应
+     */
+    @Operation(summary = "订阅工作流实时执行事件流", description = "需要管理员 Bearer 令牌鉴权；通过 SSE 推送运行启动、节点状态变更与运行结束事件。")
+    @GetMapping("/{id}/events", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
+    fun streamWorkflowEvents(
+        @Parameter(description = "工作流唯一标识")
+        @PathVariable id: String,
+        @Parameter(description = "可选运行实例过滤 ID")
+        @RequestParam(required = false) runId: String? = null,
+    ): ResponseEntity<Any> {
+        if (workflowMapper.findById(id) == null) {
+            return ResponseEntity
+                .status(HttpStatus.NOT_FOUND)
+                .contentType(MediaType(MediaType.APPLICATION_JSON, Charsets.UTF_8))
+                .body(responseFactory.error(WorkflowErrorCode.WORKFLOW_NOT_FOUND))
+        }
+        return ResponseEntity
+            .ok()
+            .contentType(MediaType.TEXT_EVENT_STREAM)
+            .body(workflowRunEventBroadcaster.subscribe(workflowId = id, runId = runId))
     }
 
     /**
