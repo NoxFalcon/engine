@@ -2,6 +2,7 @@ package com.mewrix.noxfalcon.engine.workflow
 
 import com.mewrix.noxfalcon.engine.device.DeviceTaskCompletedEvent
 import com.mewrix.noxfalcon.engine.device.DeviceTaskDispatcher
+import com.mewrix.noxfalcon.engine.device.DeviceTaskOutputChunkEvent
 import com.mewrix.noxfalcon.engine.device.DeviceTaskStatus
 import org.slf4j.LoggerFactory
 import org.springframework.context.ApplicationEventPublisher
@@ -131,6 +132,31 @@ class WorkflowRunner(
         }
         val nodeRuns = workflowRunMapper.listNodeRuns(runId)
         return WorkflowRunDetail(run = run, nodeRuns = nodeRuns)
+    }
+
+    /**
+     * 监听设备任务增量输出块事件，映射为工作流节点增量日志事件并实时推送。
+     *
+     * @param event 设备任务增量输出事件
+     */
+    @EventListener
+    fun onDeviceTaskOutputChunk(event: DeviceTaskOutputChunkEvent) {
+        val nodeRun = workflowRunMapper.findNodeRunByTaskId(event.taskId) ?: return
+        val run = workflowRunMapper.findRunById(nodeRun.runId) ?: return
+        eventPublisher.publishEvent(
+            WorkflowRunEvent(
+                type = WorkflowRunEventType.NODE_OUTPUT,
+                workflowId = run.workflowId,
+                runId = run.runId,
+                status = nodeRun.status,
+                nodeId = nodeRun.nodeId,
+                nodeType = nodeRun.nodeType,
+                taskId = event.taskId,
+                stream = event.stream,
+                chunk = event.data,
+                seq = event.seq,
+            ),
+        )
     }
 
     /**

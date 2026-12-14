@@ -20,6 +20,9 @@ enum class WorkflowRunEventType(
     /** 单个节点状态或输出发生变更。 */
     NODE_UPDATED("node.updated"),
 
+    /** 节点执行过程中的增量标准输出/错误日志块。 */
+    NODE_OUTPUT("node.output"),
+
     /** 运行实例已收敛至终态（SUCCEEDED 或 FAILED）。 */
     RUN_COMPLETED("run.completed"),
 }
@@ -48,6 +51,9 @@ data class WorkflowRunEvent(
     val nodeType: String? = null,
     val taskId: String? = null,
     val output: Map<String, Any?>? = null,
+    val stream: String? = null,
+    val chunk: String? = null,
+    val seq: Long? = null,
     val error: String? = null,
     val startedAt: Long? = null,
     val finishedAt: Long? = null,

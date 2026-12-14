@@ -5,7 +5,9 @@ import com.mewrix.noxfalcon.engine.account.AdminAccountInitializer
 import com.mewrix.noxfalcon.engine.device.DeviceRegistry
 import com.mewrix.noxfalcon.engine.device.TalonRequestVerifier
 import com.mewrix.noxfalcon.engine.device.TalonWebSocketHandler
+import com.mewrix.noxfalcon.protocol.talon.v1.ShellOutputStream
 import com.mewrix.noxfalcon.protocol.talon.v1.TalonFrame
+import com.mewrix.noxfalcon.protocol.talon.v1.executeShellOutputChunk
 import com.mewrix.noxfalcon.protocol.talon.v1.executeShellResult
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -221,6 +223,21 @@ class WorkflowRunnerTest {
         val taskId = dispatchedFrame.executeShellRequest.taskId
         assertEquals("echo workflow-ok", dispatchedFrame.executeShellRequest.script)
 
+        val chunkFrame =
+            talonFrame {
+                protocolVersion = 1
+                id = "$taskId-chunk-1"
+                this.timestamp = Instant.now().epochSecond
+                executeShellOutputChunk =
+                    executeShellOutputChunk {
+                        this.taskId = taskId
+                        stream = ShellOutputStream.SHELL_OUTPUT_STREAM_STDOUT
+                        data = "hello-stream\n"
+                        seq = 1
+                    }
+            }
+        ws.sendBinary(ByteBuffer.wrap(chunkFrame.toByteArray()), true).join()
+
         val resultFrame =
             talonFrame {
                 protocolVersion = 1
@@ -269,6 +286,8 @@ class WorkflowRunnerTest {
         val sseText = sseLines.joinToString("\n")
         assertTrue(sseText.contains("event:run.started"), "sse=$sseText")
         assertTrue(sseText.contains("event:node.updated"), "sse=$sseText")
+        assertTrue(sseText.contains("event:node.output"), "sse=$sseText")
+        assertTrue(sseText.contains("hello-stream"), "sse=$sseText")
         assertTrue(sseText.contains("event:run.completed"), "sse=$sseText")
 
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()

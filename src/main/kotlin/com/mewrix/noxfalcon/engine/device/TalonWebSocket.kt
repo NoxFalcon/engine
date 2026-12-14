@@ -1,6 +1,7 @@
 package com.mewrix.noxfalcon.engine.device
 
 import com.google.protobuf.InvalidProtocolBufferException
+import com.mewrix.noxfalcon.protocol.talon.v1.ShellOutputStream
 import com.mewrix.noxfalcon.protocol.talon.v1.TalonFrame
 import com.mewrix.noxfalcon.protocol.talon.v1.heartbeatAck
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
@@ -25,6 +26,21 @@ import java.util.concurrent.ConcurrentHashMap
  */
 data class DeviceTaskCompletedEvent(
     val task: DeviceTaskRecord,
+)
+
+/**
+ * 设备任务执行过程中的增量标准输出/错误流事件，用于内存直推给 SSE 订阅者。
+ *
+ * @property taskId 设备任务 ID
+ * @property stream 输出流类型（`stdout` 或 `stderr`）
+ * @property data 增量输出文本
+ * @property seq 块序号
+ */
+data class DeviceTaskOutputChunkEvent(
+    val taskId: String,
+    val stream: String,
+    val data: String,
+    val seq: Long,
 )
 
 /**
@@ -94,6 +110,7 @@ class TalonWebSocketHandler(
         when (frame.payloadCase) {
             TalonFrame.PayloadCase.HEARTBEAT -> handleHeartbeat(session, publicKey, frame)
             TalonFrame.PayloadCase.EXECUTE_SHELL_RESULT -> handleExecuteShellResult(publicKey, frame)
+            TalonFrame.PayloadCase.EXECUTE_SHELL_OUTPUT_CHUNK -> handleExecuteShellOutputChunk(publicKey, frame)
             else -> log.debug("Ignored talon frame payload={} from device={}", frame.payloadCase, publicKey)
         }
     }
@@ -167,6 +184,36 @@ class TalonWebSocketHandler(
                 eventPublisher.publishEvent(DeviceTaskCompletedEvent(it))
             }
         }
+    }
+
+    /**
+     * 校验设备任务归属后转发 Shell 增量输出块事件（不写数据库，仅实时推送）。
+     *
+     * @param publicKey 设备唯一标识
+     * @param frame 接收到的增量输出帧
+     */
+    private fun handleExecuteShellOutputChunk(
+        publicKey: String,
+        frame: TalonFrame,
+    ) {
+        val chunk = frame.executeShellOutputChunk
+        val existing = deviceTaskMapper.findByTaskId(chunk.taskId)
+        if (existing == null || existing.devicePublicKey != publicKey) {
+            return
+        }
+        val stream =
+            when (chunk.stream) {
+                ShellOutputStream.SHELL_OUTPUT_STREAM_STDERR -> "stderr"
+                else -> "stdout"
+            }
+        eventPublisher.publishEvent(
+            DeviceTaskOutputChunkEvent(
+                taskId = chunk.taskId,
+                stream = stream,
+                data = chunk.data,
+                seq = chunk.seq,
+            ),
+        )
     }
 
     /**
