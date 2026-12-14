@@ -14,7 +14,7 @@ spring:
     data:
       hikari:
         maximum-pool-size: 1
-        connection-init-sql: PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+        connection-init-sql: PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
         pool-name: noxfalcon-data
   flyway:
     locations: classpath:db/engine
