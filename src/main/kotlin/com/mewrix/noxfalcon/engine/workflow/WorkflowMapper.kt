@@ -14,6 +14,7 @@ import org.apache.ibatis.annotations.Update
  * @property description 工作流描述（可选）
  * @property nodesJson 节点定义 JSON 字符串
  * @property edgesJson 有向边定义 JSON 字符串
+ * @property active 是否处于启用状态（停用时不调度定时触发器）
  * @property createdAt 创建时间（Unix 秒）
  * @property updatedAt 最近更新时间（Unix 秒）
  */
@@ -23,6 +24,7 @@ data class WorkflowRecord(
     val description: String?,
     val nodesJson: String,
     val edgesJson: String,
+    val active: Boolean = true,
     val createdAt: Long,
     val updatedAt: Long,
 )
@@ -44,8 +46,8 @@ interface WorkflowMapper {
      */
     @Insert(
         """
-        INSERT INTO workflows (id, name, description, nodes_json, edges_json, created_at, updated_at)
-        VALUES (#{id}, #{name}, #{description}, #{nodesJson}, #{edgesJson}, #{createdAt}, #{updatedAt})
+        INSERT INTO workflows (id, name, description, nodes_json, edges_json, active, created_at, updated_at)
+        VALUES (#{id}, #{name}, #{description}, #{nodesJson}, #{edgesJson}, #{active}, #{createdAt}, #{updatedAt})
         """,
     )
     fun insert(
@@ -54,6 +56,7 @@ interface WorkflowMapper {
         @Param("description") description: String?,
         @Param("nodesJson") nodesJson: String,
         @Param("edgesJson") edgesJson: String,
+        @Param("active") active: Boolean,
         @Param("createdAt") createdAt: Long,
         @Param("updatedAt") updatedAt: Long,
     )
@@ -66,7 +69,7 @@ interface WorkflowMapper {
      */
     @Select(
         """
-        SELECT id, name, description, nodes_json, edges_json, created_at, updated_at
+        SELECT id, name, description, nodes_json, edges_json, active, created_at, updated_at
         FROM workflows
         WHERE id = #{id}
         """,
@@ -82,7 +85,7 @@ interface WorkflowMapper {
      */
     @Select(
         """
-        SELECT id, name, description, nodes_json, edges_json, created_at, updated_at
+        SELECT id, name, description, nodes_json, edges_json, active, created_at, updated_at
         FROM workflows
         ORDER BY updated_at DESC
         """,
@@ -97,6 +100,7 @@ interface WorkflowMapper {
      * @param description 工作流描述
      * @param nodesJson 节点定义 JSON
      * @param edgesJson 有向边定义 JSON
+     * @param active 是否启用
      * @param updatedAt 更新时间（Unix 秒）
      * @return 受影响行数
      */
@@ -107,6 +111,7 @@ interface WorkflowMapper {
             description = #{description},
             nodes_json = #{nodesJson},
             edges_json = #{edgesJson},
+            active = #{active},
             updated_at = #{updatedAt}
         WHERE id = #{id}
         """,
@@ -117,6 +122,29 @@ interface WorkflowMapper {
         @Param("description") description: String?,
         @Param("nodesJson") nodesJson: String,
         @Param("edgesJson") edgesJson: String,
+        @Param("active") active: Boolean,
+        @Param("updatedAt") updatedAt: Long,
+    ): Int
+
+    /**
+     * 单独切换工作流启用/停用状态。
+     *
+     * @param id 工作流唯一标识
+     * @param active 目标启用状态
+     * @param updatedAt 更新时间（Unix 秒）
+     * @return 受影响行数
+     */
+    @Update(
+        """
+        UPDATE workflows
+        SET active = #{active},
+            updated_at = #{updatedAt}
+        WHERE id = #{id}
+        """,
+    )
+    fun updateActive(
+        @Param("id") id: String,
+        @Param("active") active: Boolean,
         @Param("updatedAt") updatedAt: Long,
     ): Int
 

@@ -1,5 +1,7 @@
 package com.mewrix.noxfalcon.engine.workflow
 
+import com.mewrix.noxfalcon.engine.device.DeviceTaskDispatcher
+import com.mewrix.noxfalcon.engine.i18n.I18n
 import com.mewrix.noxfalcon.engine.web.ApiErrorCode
 import com.mewrix.noxfalcon.engine.web.ApiResponse
 import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
@@ -14,6 +16,7 @@ import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
@@ -130,6 +133,19 @@ data class SaveWorkflowRequest(
     val nodes: List<WorkflowNode> = emptyList(),
     @field:Schema(description = "节点连线列表")
     val edges: List<WorkflowEdge> = emptyList(),
+    @field:Schema(description = "是否启用该工作流（默认 true）", nullable = true)
+    val active: Boolean? = null,
+)
+
+/**
+ * 快捷切换工作流启用/停用状态请求载荷。
+ *
+ * @property active 目标启用状态
+ */
+@Schema(description = "切换工作流启用状态请求体")
+data class SetWorkflowActiveRequest(
+    @field:Schema(description = "是否启用", requiredMode = Schema.RequiredMode.REQUIRED)
+    val active: Boolean,
 )
 
 /**
@@ -138,6 +154,11 @@ data class SaveWorkflowRequest(
  * @property id 工作流唯一标识
  * @property name 工作流名称
  * @property description 工作流描述
+ * @property active 是否处于启用状态
+ * @property nodeCount 画布节点总数
+ * @property triggerTypes 触发器类型列表
+ * @property lastRunStatus 最近一次运行状态（无运行记录时为 `null`）
+ * @property lastRunAt 最近一次运行开始时间（Unix 秒，无运行记录时为 `null`）
  * @property updatedAt 最近更新时间（Unix 秒）
  */
 @Schema(description = "工作流列表项")
@@ -148,8 +169,68 @@ data class WorkflowSummaryResponse(
     val name: String,
     @field:Schema(description = "工作流描述", nullable = true)
     val description: String?,
+    @field:Schema(description = "是否启用")
+    val active: Boolean,
+    @field:Schema(description = "节点数量")
+    val nodeCount: Int,
+    @field:Schema(description = "触发器类型列表")
+    val triggerTypes: List<String>,
+    @field:Schema(description = "最近运行状态", nullable = true)
+    val lastRunStatus: String?,
+    @field:Schema(description = "最近运行时间（Unix 秒级时间戳）", nullable = true)
+    val lastRunAt: Long?,
     @field:Schema(description = "最近更新时间（Unix 秒级时间戳）")
     val updatedAt: Long,
+)
+
+@Schema(description = "工作流节点属性配置项 Schema")
+data class WorkflowNodePropertySchema(
+    @field:Schema(description = "配置字段键名", example = "cron")
+    val name: String,
+    @field:Schema(description = "字段显示标签", example = "Cron 表达式")
+    val label: String,
+    @field:Schema(description = "字段类型（string / number / boolean / device）", example = "string")
+    val type: String,
+    @field:Schema(description = "是否必填")
+    val required: Boolean = false,
+    @field:Schema(description = "默认值", nullable = true)
+    val defaultValue: Any? = null,
+    @field:Schema(description = "字段说明")
+    val description: String = "",
+    @field:Schema(description = "输入占位提示", nullable = true)
+    val placeholder: String? = null,
+)
+
+/**
+ * 工作流内置节点类型元数据描述，供前端动态渲染节点面板与属性检查器。
+ *
+ * @property type 节点类型标识
+ * @property kind 节点分类（TRIGGER / ACTION）
+ * @property typeVersion 当前支持版本号
+ * @property displayName 显示名称
+ * @property description 功能说明
+ * @property inputs 输入端口列表
+ * @property outputs 输出端口列表
+ * @property properties 配置字段 Schema 列表
+ */
+@Schema(description = "工作流节点类型目录项")
+data class WorkflowNodeTypeDescriptor(
+    @field:Schema(description = "节点类型标识", example = "device.shell")
+    val type: String,
+    @field:Schema(description = "节点分类")
+    val kind: WorkflowNodeKind,
+    @field:Schema(description = "节点配置版本号", example = "1")
+    val typeVersion: Int = 1,
+    @field:Schema(description = "节点显示名称")
+    val displayName: String,
+    @field:Schema(description = "节点功能说明")
+    val description: String,
+    @field:Schema(description = "输入端口标识列表")
+    val inputs: List<String>,
+    @field:Schema(description = "输出端口标识列表")
+    val outputs: List<String>,
+    @field:Schema(description = "配置参数 Schema 列表")
+    val properties: List<WorkflowNodePropertySchema>,
 )
 
 /**
@@ -171,6 +252,8 @@ data class WorkflowDetailResponse(
     val name: String,
     @field:Schema(description = "工作流描述", nullable = true)
     val description: String?,
+    @field:Schema(description = "是否启用")
+    val active: Boolean,
     @field:Schema(description = "画布节点列表")
     val nodes: List<WorkflowNode>,
     @field:Schema(description = "节点连线列表")
@@ -281,9 +364,98 @@ class WorkflowController(
     private val workflowRunner: WorkflowRunner,
     private val workflowTriggerEngine: WorkflowTriggerEngine,
     private val workflowRunEventBroadcaster: WorkflowRunEventBroadcaster,
+    private val i18n: I18n,
     private val objectMapper: ObjectMapper,
     private val responseFactory: ApiResponseFactory,
 ) {
+    /**
+     * 获取当前引擎支持的内置节点类型目录与参数 Schema（供 `console` 动态渲染节点面板与属性表单）。
+     *
+     * @return 节点类型元数据列表
+     */
+    @Operation(summary = "查询节点类型目录", description = "需要管理员 Bearer 令牌鉴权；返回支持的触发器与动作节点类型、端口及配置 Schema。")
+    @GetMapping("/node-types")
+    fun listNodeTypes(): ApiResponse<List<WorkflowNodeTypeDescriptor>> =
+        responseFactory.ok(
+            listOf(
+                WorkflowNodeTypeDescriptor(
+                    type = WorkflowNodeTypes.TRIGGER_MANUAL,
+                    kind = WorkflowNodeKind.TRIGGER,
+                    typeVersion = 1,
+                    displayName = i18n.getMessage("workflow.node_type.trigger_manual.name"),
+                    description = i18n.getMessage("workflow.node_type.trigger_manual.desc"),
+                    inputs = emptyList(),
+                    outputs = listOf(DEFAULT_HANDLE),
+                    properties = emptyList(),
+                ),
+                WorkflowNodeTypeDescriptor(
+                    type = WorkflowNodeTypes.TRIGGER_SCHEDULE,
+                    kind = WorkflowNodeKind.TRIGGER,
+                    typeVersion = 1,
+                    displayName = i18n.getMessage("workflow.node_type.trigger_schedule.name"),
+                    description = i18n.getMessage("workflow.node_type.trigger_schedule.desc"),
+                    inputs = emptyList(),
+                    outputs = listOf(DEFAULT_HANDLE),
+                    properties =
+                        listOf(
+                            WorkflowNodePropertySchema(
+                                name = "cron",
+                                label = i18n.getMessage("workflow.node_prop.cron.label"),
+                                type = "string",
+                                required = true,
+                                defaultValue = "0 */5 * * * *",
+                                description = i18n.getMessage("workflow.node_prop.cron.desc"),
+                                placeholder = "0 */5 * * * *",
+                            ),
+                            WorkflowNodePropertySchema(
+                                name = "timezone",
+                                label = i18n.getMessage("workflow.node_prop.timezone.label"),
+                                type = "string",
+                                required = false,
+                                defaultValue = null,
+                                description = i18n.getMessage("workflow.node_prop.timezone.desc"),
+                                placeholder = "Asia/Shanghai",
+                            ),
+                        ),
+                ),
+                WorkflowNodeTypeDescriptor(
+                    type = WorkflowNodeTypes.DEVICE_SHELL,
+                    kind = WorkflowNodeKind.ACTION,
+                    typeVersion = 1,
+                    displayName = i18n.getMessage("workflow.node_type.device_shell.name"),
+                    description = i18n.getMessage("workflow.node_type.device_shell.desc"),
+                    inputs = listOf(DEFAULT_HANDLE),
+                    outputs = listOf(DEFAULT_HANDLE),
+                    properties =
+                        listOf(
+                            WorkflowNodePropertySchema(
+                                name = "deviceId",
+                                label = i18n.getMessage("workflow.node_prop.device_id.label"),
+                                type = "device",
+                                required = true,
+                                description = i18n.getMessage("workflow.node_prop.device_id.desc"),
+                            ),
+                            WorkflowNodePropertySchema(
+                                name = "script",
+                                label = i18n.getMessage("workflow.node_prop.script.label"),
+                                type = "string",
+                                required = true,
+                                description = i18n.getMessage("workflow.node_prop.script.desc"),
+                                placeholder = "echo hello",
+                            ),
+                            WorkflowNodePropertySchema(
+                                name = "timeoutSeconds",
+                                label = i18n.getMessage("workflow.node_prop.timeout_seconds.label"),
+                                type = "number",
+                                required = false,
+                                defaultValue = DeviceTaskDispatcher.DEFAULT_TIMEOUT_SECONDS,
+                                description = i18n.getMessage("workflow.node_prop.timeout_seconds.desc"),
+                            ),
+                        ),
+                ),
+            ),
+        )
+
     /**
      * 按最近更新时间倒序查询全部工作流列表。
      *
@@ -291,17 +463,31 @@ class WorkflowController(
      */
     @Operation(summary = "查询工作流列表", description = "需要管理员 Bearer 令牌鉴权；按最近更新时间倒序返回工作流摘要。")
     @GetMapping
-    fun listWorkflows(): ApiResponse<List<WorkflowSummaryResponse>> =
-        responseFactory.ok(
-            workflowMapper.listAll().map {
+    fun listWorkflows(): ApiResponse<List<WorkflowSummaryResponse>> {
+        val latestRunByWorkflow = workflowRunMapper.listLatestRunsByWorkflow().associateBy { it.workflowId }
+        return responseFactory.ok(
+            workflowMapper.listAll().map { record ->
+                val nodes = objectMapper.readValue(record.nodesJson, NODE_LIST_TYPE)
+                val triggerTypes =
+                    nodes
+                        .filter { WorkflowNodeTypes.isTrigger(it.type) }
+                        .map { it.type }
+                        .distinct()
+                val latestRun = latestRunByWorkflow[record.id]
                 WorkflowSummaryResponse(
-                    id = it.id,
-                    name = it.name,
-                    description = it.description,
-                    updatedAt = it.updatedAt,
+                    id = record.id,
+                    name = record.name,
+                    description = record.description,
+                    active = record.active,
+                    nodeCount = nodes.size,
+                    triggerTypes = triggerTypes,
+                    lastRunStatus = latestRun?.status,
+                    lastRunAt = latestRun?.startedAt,
+                    updatedAt = record.updatedAt,
                 )
             },
         )
+    }
 
     /**
      * 创建新的工作流定义。
@@ -322,6 +508,7 @@ class WorkflowController(
         val id = UUID.randomUUID().toString()
         val now = Instant.now().epochSecond
         val description = request.description?.trim()?.takeIf { it.isNotEmpty() }
+        val active = request.active ?: true
         val nodesJson = objectMapper.writeValueAsString(request.nodes)
         val edgesJson = objectMapper.writeValueAsString(request.edges)
 
@@ -331,6 +518,7 @@ class WorkflowController(
             description = description,
             nodesJson = nodesJson,
             edgesJson = edgesJson,
+            active = active,
             createdAt = now,
             updatedAt = now,
         )
@@ -341,6 +529,7 @@ class WorkflowController(
                 id = id,
                 name = name,
                 description = description,
+                active = active,
                 nodes = request.nodes,
                 edges = request.edges,
                 createdAt = now,
@@ -392,6 +581,7 @@ class WorkflowController(
 
         val now = Instant.now().epochSecond
         val description = request.description?.trim()?.takeIf { it.isNotEmpty() }
+        val active = request.active ?: existing.active
         val nodesJson = objectMapper.writeValueAsString(request.nodes)
         val edgesJson = objectMapper.writeValueAsString(request.edges)
 
@@ -401,6 +591,7 @@ class WorkflowController(
             description = description,
             nodesJson = nodesJson,
             edgesJson = edgesJson,
+            active = active,
             updatedAt = now,
         )
         workflowTriggerEngine.syncWorkflow(id)
@@ -410,12 +601,39 @@ class WorkflowController(
                 id = id,
                 name = name,
                 description = description,
+                active = active,
                 nodes = request.nodes,
                 edges = request.edges,
                 createdAt = existing.createdAt,
                 updatedAt = now,
             ),
         )
+    }
+
+    /**
+     * 快捷切换工作流启用/停用状态，并实时同步定时触发器注册。
+     *
+     * @param id 工作流唯一标识
+     * @param request 启用状态请求体
+     * @return 更新后的工作流详情，不存在时返回 404
+     */
+    @Operation(summary = "切换工作流启用状态", description = "需要管理员 Bearer 令牌鉴权；快速启用或停用工作流并同步定时触发器。")
+    @PatchMapping("/{id}/active")
+    fun setWorkflowActive(
+        @Parameter(description = "工作流唯一标识")
+        @PathVariable id: String,
+        @RequestBody request: SetWorkflowActiveRequest,
+    ): ApiResponse<WorkflowDetailResponse> {
+        if (workflowMapper.findById(id) == null) {
+            return responseFactory.error(WorkflowErrorCode.WORKFLOW_NOT_FOUND)
+        }
+        val now = Instant.now().epochSecond
+        workflowMapper.updateActive(id = id, active = request.active, updatedAt = now)
+        workflowTriggerEngine.syncWorkflow(id)
+        val updated =
+            workflowMapper.findById(id)
+                ?: return responseFactory.error(WorkflowErrorCode.WORKFLOW_NOT_FOUND)
+        return responseFactory.ok(toDetailResponse(updated))
     }
 
     /**
@@ -624,6 +842,7 @@ class WorkflowController(
             id = record.id,
             name = record.name,
             description = record.description,
+            active = record.active,
             nodes = nodes,
             edges = edges,
             createdAt = record.createdAt,
@@ -656,6 +875,7 @@ class WorkflowController(
         )
 
     companion object {
+        private const val DEFAULT_HANDLE = "default"
         private val NODE_LIST_TYPE = object : TypeReference<List<WorkflowNode>>() {}
         private val EDGE_LIST_TYPE = object : TypeReference<List<WorkflowEdge>>() {}
         private val OUTPUT_MAP_TYPE = object : TypeReference<Map<String, Any?>>() {}

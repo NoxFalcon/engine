@@ -116,7 +116,32 @@ class WorkflowControllerTest {
                 HttpResponse.BodyHandlers.ofString(),
             )
         assertEquals(200, listRes.statusCode())
-        assertEquals(1, objectMapper.readTree(listRes.body())["data"].size())
+        val listData = objectMapper.readTree(listRes.body())["data"]
+        assertEquals(1, listData.size())
+        assertEquals(true, listData[0]["active"].asBoolean())
+        assertEquals(2, listData[0]["nodeCount"].asInt())
+        assertEquals("trigger.manual", listData[0]["triggerTypes"][0].asString())
+
+        // 快捷停用工作流后恢复启用
+        val deactivateRes =
+            sendJson(
+                method = "PATCH",
+                uri = URI.create("http://localhost:$port/api/v1/workflows/$workflowId/active"),
+                payload = mapOf("active" to false),
+                token = adminToken,
+            )
+        assertEquals(200, deactivateRes.statusCode())
+        assertEquals(false, objectMapper.readTree(deactivateRes.body())["data"]["active"].asBoolean())
+
+        val reactivateRes =
+            sendJson(
+                method = "PATCH",
+                uri = URI.create("http://localhost:$port/api/v1/workflows/$workflowId/active"),
+                payload = mapOf("active" to true),
+                token = adminToken,
+            )
+        assertEquals(200, reactivateRes.statusCode())
+        assertEquals(true, objectMapper.readTree(reactivateRes.body())["data"]["active"].asBoolean())
 
         val detailUri = URI.create("http://localhost:$port/api/v1/workflows/$workflowId")
         val detailRes =
@@ -332,6 +357,27 @@ class WorkflowControllerTest {
         val contentType = zhBadRes.headers().firstValue("Content-Type").orElse("")
         assertTrue(contentType.lowercase().contains("charset=utf-8"), "contentType=$contentType")
         assertTrue(zhBadRes.body().contains("工作流定义参数或节点连线无效"), "body=${zhBadRes.body()}")
+
+        // 节点目录接口返回内置触发器与动作节点 Schema
+        val nodeTypesRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(URI.create("http://localhost:$port/api/v1/workflows/node-types"))
+                    .header("Authorization", "Bearer $adminToken")
+                    .header("Accept-Language", "zh-CN")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, nodeTypesRes.statusCode())
+        val nodeTypes = objectMapper.readTree(nodeTypesRes.body())["data"]
+        assertEquals(3, nodeTypes.size())
+        assertEquals("trigger.manual", nodeTypes[0]["type"].asString())
+        assertEquals("TRIGGER", nodeTypes[0]["kind"].asString())
+        assertEquals("trigger.schedule", nodeTypes[1]["type"].asString())
+        assertEquals("device.shell", nodeTypes[2]["type"].asString())
+        assertEquals("ACTION", nodeTypes[2]["kind"].asString())
+        assertEquals("设备 Shell 执行", nodeTypes[2]["displayName"].asString())
 
         // 存在未连接到触发器的独立执行节点返回 400
         val orphanActionRes =

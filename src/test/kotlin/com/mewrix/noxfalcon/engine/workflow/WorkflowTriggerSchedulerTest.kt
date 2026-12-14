@@ -87,6 +87,27 @@ class WorkflowTriggerSchedulerTest {
         }
         assertTrue(runCount >= 1, "Expected scheduled trigger to create at least one SUCCEEDED run")
 
+        // 停用工作流后应立即注销定时触发器，重新启用后恢复注册
+        val pauseRes =
+            sendJson(
+                method = "PATCH",
+                uri = URI.create("http://localhost:$port/api/v1/workflows/$workflowId/active"),
+                payload = mapOf("active" to false),
+                token = adminToken,
+            )
+        assertEquals(200, pauseRes.statusCode())
+        assertEquals(0, workflowTriggerEngine.activeScheduleCount(workflowId))
+
+        val resumeRes =
+            sendJson(
+                method = "PATCH",
+                uri = URI.create("http://localhost:$port/api/v1/workflows/$workflowId/active"),
+                payload = mapOf("active" to true),
+                token = adminToken,
+            )
+        assertEquals(200, resumeRes.statusCode())
+        assertEquals(1, workflowTriggerEngine.activeScheduleCount(workflowId))
+
         val deleteRes =
             client.send(
                 HttpRequest

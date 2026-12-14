@@ -112,6 +112,24 @@ interface WorkflowRunMapper {
     ): WorkflowRunRecord?
 
     /**
+     * 查询每个工作流最近一次运行记录，供工作流列表摘要聚合展示。
+     *
+     * @return 各工作流最新运行记录列表
+     */
+    @Select(
+        """
+        SELECT r.run_id, r.workflow_id, r.status, r.error, r.started_at, r.finished_at
+        FROM workflow_runs r
+        INNER JOIN (
+            SELECT workflow_id, MAX(rowid) AS max_rowid
+            FROM workflow_runs
+            GROUP BY workflow_id
+        ) latest ON r.rowid = latest.max_rowid
+        """,
+    )
+    fun listLatestRunsByWorkflow(): List<WorkflowRunRecord>
+
+    /**
      * 查询指定工作流的全部运行记录（按开始时间倒序）。
      *
      * @param workflowId 工作流 ID

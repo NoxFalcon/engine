@@ -281,6 +281,9 @@ class WorkflowTriggerEngine(
 
     private fun syncWorkflowLocked(workflow: WorkflowRecord) {
         cancelWorkflowLocked(workflow.id)
+        if (!workflow.active) {
+            return
+        }
         val nodes = objectMapper.readValue(workflow.nodesJson, NODE_LIST_TYPE)
         val registered = ArrayList<TriggerRegistration>()
 
