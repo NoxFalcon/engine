@@ -284,6 +284,12 @@ interface WorkflowRunMapper {
         SELECT run_id, node_id, node_type, task_id, status, output_json, error, started_at, finished_at
         FROM workflow_node_runs
         WHERE run_id = #{runId}
+        ORDER BY
+            CASE WHEN node_type LIKE 'trigger.%' THEN 0 ELSE 1 END ASC,
+            CASE WHEN status = 'SKIPPED' THEN 1 ELSE 0 END ASC,
+            COALESCE(started_at, 9999999999) ASC,
+            COALESCE(finished_at, 9999999999) ASC,
+            rowid ASC
         """,
     )
     fun listNodeRuns(
