@@ -769,6 +769,96 @@ class WorkflowRunnerTest {
         assertNotNull(nodeRuns["n-pending"]?.finishedAt)
     }
 
+    @Test
+    fun `expires timed out device task and fails waiting workflow run`() {
+        val signPair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val encPair = KeyPairGenerator.getInstance("X25519").generateKeyPair()
+        val deviceKey = Base64.getUrlEncoder().withoutPadding().encodeToString(signPair.public.encoded)
+        val encKey = Base64.getUrlEncoder().withoutPadding().encodeToString(encPair.public.encoded)
+        deviceRegistry.registerIfAbsent(deviceKey, encKey, "watchdog-node")
+
+        val now = Instant.now().epochSecond
+        val taskId = UUID.randomUUID().toString()
+        deviceTaskMapper.insert(
+            taskId = taskId,
+            devicePublicKey = deviceKey,
+            action = DeviceTaskDispatcher.ACTION_SHELL,
+            script = "sleep 60",
+            timeoutSeconds = 10,
+            status = DeviceTaskStatus.DISPATCHED.name,
+            createdAt = now - 60,
+        )
+
+        val workflowId = UUID.randomUUID().toString()
+        val nodesJson =
+            objectMapper.writeValueAsString(
+                listOf(
+                    mapOf("id" to "t1", "type" to "trigger.manual", "label" to "Start"),
+                    mapOf(
+                        "id" to "s1",
+                        "type" to "device.shell",
+                        "config" to mapOf("deviceId" to deviceKey, "script" to "sleep 60"),
+                    ),
+                ),
+            )
+        val edgesJson =
+            objectMapper.writeValueAsString(
+                listOf(mapOf("id" to "e1", "source" to "t1", "target" to "s1")),
+            )
+        workflowMapper.insert(
+            id = workflowId,
+            name = "watchdog-flow",
+            description = null,
+            nodesJson = nodesJson,
+            edgesJson = edgesJson,
+            active = true,
+            createdAt = now - 60,
+            updatedAt = now - 60,
+        )
+        val runId = UUID.randomUUID().toString()
+        workflowRunMapper.insertRun(
+            runId = runId,
+            workflowId = workflowId,
+            runNumber = 1,
+            runName = "#1",
+            status = WorkflowRunStatus.RUNNING.name,
+            startedAt = now - 60,
+        )
+        workflowRunMapper.insertNodeRun(
+            runId = runId,
+            nodeId = "t1",
+            nodeType = WorkflowNodeTypes.TRIGGER_MANUAL,
+            status = WorkflowNodeStatus.SUCCEEDED.name,
+        )
+        workflowRunMapper.insertNodeRun(
+            runId = runId,
+            nodeId = "s1",
+            nodeType = WorkflowNodeTypes.DEVICE_SHELL,
+            status = WorkflowNodeStatus.PENDING.name,
+        )
+        workflowRunMapper.markNodeRunning(
+            runId = runId,
+            nodeId = "s1",
+            taskId = taskId,
+            startedAt = now - 60,
+        )
+
+        assertTrue(deviceTaskDispatcher.expireTimedOutTasks(nowEpochSeconds = now, graceSeconds = 15) >= 1)
+
+        val expiredTask = deviceTaskMapper.findByTaskId(taskId)
+        assertNotNull(expiredTask)
+        assertEquals(DeviceTaskStatus.FAILED.name, expiredTask?.status)
+        assertTrue(expiredTask?.error?.contains("timed out on engine") == true)
+
+        val failedRun = workflowRunMapper.findRunById(runId)
+        assertNotNull(failedRun)
+        assertEquals(WorkflowRunStatus.FAILED.name, failedRun?.status)
+        assertNotNull(failedRun?.finishedAt)
+
+        val nodeRuns = workflowRunMapper.listNodeRuns(runId).associateBy { it.nodeId }
+        assertEquals(WorkflowNodeStatus.FAILED.name, nodeRuns["s1"]?.status)
+    }
+
     private fun loginAsAdmin(): String {
         val secretFile =
             tempHomeDir

@@ -185,4 +185,26 @@ interface DeviceTaskMapper {
         @Param("error") error: String,
         @Param("finishedAt") finishedAt: Long,
     ): Int
+
+    /**
+     * 查询已超过自身超时时间与宽限期但仍未完成的设备任务。
+     *
+     * @param nowEpochSeconds 当前时间戳（Unix 秒）
+     * @param graceSeconds 服务端宽限秒数
+     * @return 超时未完成任务列表
+     */
+    @Select(
+        """
+        SELECT task_id, device_public_key, action, script, timeout_seconds, status,
+               exit_code, stdout, stderr, error, created_at, finished_at
+        FROM device_tasks
+        WHERE finished_at IS NULL
+          AND (created_at + timeout_seconds + #{graceSeconds}) <= #{nowEpochSeconds}
+        ORDER BY created_at ASC
+        """,
+    )
+    fun listTimedOutTasks(
+        @Param("nowEpochSeconds") nowEpochSeconds: Long,
+        @Param("graceSeconds") graceSeconds: Long,
+    ): List<DeviceTaskRecord>
 }

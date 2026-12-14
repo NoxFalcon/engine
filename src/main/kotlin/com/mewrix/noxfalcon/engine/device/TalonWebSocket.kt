@@ -5,8 +5,12 @@ import com.mewrix.noxfalcon.protocol.talon.v1.ShellOutputStream
 import com.mewrix.noxfalcon.protocol.talon.v1.TalonFrame
 import com.mewrix.noxfalcon.protocol.talon.v1.heartbeatAck
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
+import jakarta.servlet.ServletContext
+import jakarta.websocket.server.ServerContainer
 import org.slf4j.LoggerFactory
+import org.springframework.boot.web.server.context.WebServerInitializedEvent
 import org.springframework.context.ApplicationEventPublisher
+import org.springframework.context.ApplicationListener
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.stereotype.Component
@@ -17,7 +21,6 @@ import org.springframework.web.socket.config.annotation.EnableWebSocket
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 import org.springframework.web.socket.handler.AbstractWebSocketHandler
-import org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
@@ -335,15 +338,17 @@ class TalonWebSocketConfiguration(
     }
 
     /**
-     * 调大 WebSocket 二进制与文本消息缓冲区上限，避免大体积脚本输出触发 `1009 MESSAGE_TOO_BIG` 断连。
+     * 在嵌入式 Web 容器就绪后调大 WebSocket 二进制与文本消息缓冲区上限，避免大体积脚本输出触发 `1009 MESSAGE_TOO_BIG` 断连。
      *
-     * @return Servlet WebSocket 容器配置 Bean
+     * @param servletContext 当前 Servlet 上下文
+     * @return Web 容器初始化事件监听器
      */
     @Bean
-    fun createWebSocketContainer(): ServletServerContainerFactoryBean =
-        ServletServerContainerFactoryBean().apply {
-            setMaxBinaryMessageBufferSize(MAX_BINARY_MESSAGE_BUFFER_BYTES)
-            setMaxTextMessageBufferSize(MAX_TEXT_MESSAGE_BUFFER_BYTES)
+    fun webSocketBufferCustomizer(servletContext: ServletContext): ApplicationListener<WebServerInitializedEvent> =
+        ApplicationListener {
+            val container = servletContext.getAttribute(ServerContainer::class.java.name) as? ServerContainer
+            container?.defaultMaxBinaryMessageBufferSize = MAX_BINARY_MESSAGE_BUFFER_BYTES
+            container?.defaultMaxTextMessageBufferSize = MAX_TEXT_MESSAGE_BUFFER_BYTES
         }
 
     companion object {

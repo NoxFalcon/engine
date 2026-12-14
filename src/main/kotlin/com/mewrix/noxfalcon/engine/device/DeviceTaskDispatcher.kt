@@ -5,7 +5,9 @@ import com.mewrix.noxfalcon.protocol.talon.v1.executeShellRequest
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.event.EventListener
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import java.time.Instant
 import java.util.UUID
@@ -18,6 +20,7 @@ class DeviceTaskDispatcher(
     private val deviceRegistry: DeviceRegistry,
     private val deviceTaskMapper: DeviceTaskMapper,
     private val talonWebSocketHandler: TalonWebSocketHandler,
+    private val eventPublisher: ApplicationEventPublisher,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -37,6 +40,50 @@ class DeviceTaskDispatcher(
             log.warn("Recovered {} incomplete device task(s) on startup", recovered)
         }
         return recovered
+    }
+
+    /**
+     * 定时巡检已超时的未完成设备任务，防止设备掉线或回执丢失导致任务与工作流永久悬挂。
+     */
+    @Scheduled(fixedDelay = TIMEOUT_WATCHDOG_INTERVAL_MS)
+    fun expireTimedOutTasksScheduled() {
+        expireTimedOutTasks()
+    }
+
+    /**
+     * 扫描并收敛超过 `timeoutSeconds + graceSeconds` 仍未完成的设备任务，并发布完成事件通知编排引擎。
+     *
+     * @param nowEpochSeconds 当前时间戳（Unix 秒）
+     * @param graceSeconds 服务端宽限秒数
+     * @return 本次收敛的超时任务数量
+     */
+    fun expireTimedOutTasks(
+        nowEpochSeconds: Long = Instant.now().epochSecond,
+        graceSeconds: Long = DEFAULT_TIMEOUT_GRACE_SECONDS,
+    ): Int {
+        val candidates = deviceTaskMapper.listTimedOutTasks(nowEpochSeconds, graceSeconds)
+        var expired = 0
+        for (task in candidates) {
+            val error = "Device task timed out on engine after ${task.timeoutSeconds}s (+${graceSeconds}s grace)"
+            val updated =
+                deviceTaskMapper.completeTask(
+                    taskId = task.taskId,
+                    status = DeviceTaskStatus.FAILED.name,
+                    exitCode = null,
+                    stdout = null,
+                    stderr = null,
+                    error = error,
+                    finishedAt = nowEpochSeconds,
+                )
+            if (updated > 0) {
+                expired++
+                log.warn("Expired timed-out device task: taskId={}, device={}", task.taskId, task.devicePublicKey)
+                deviceTaskMapper.findByTaskId(task.taskId)?.let {
+                    eventPublisher.publishEvent(DeviceTaskCompletedEvent(it))
+                }
+            }
+        }
+        return expired
     }
 
     /**
@@ -138,6 +185,8 @@ class DeviceTaskDispatcher(
     companion object {
         const val ACTION_SHELL = "shell"
         const val DEFAULT_TIMEOUT_SECONDS = 60
+        const val DEFAULT_TIMEOUT_GRACE_SECONDS = 15L
+        const val TIMEOUT_WATCHDOG_INTERVAL_MS = 10_000L
         const val STARTUP_RECOVERY_ERROR = "Engine restarted before task completed"
     }
 }
