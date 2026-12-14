@@ -311,6 +311,28 @@ class WorkflowControllerTest {
             )
         assertEquals(201, multiTriggerRes.statusCode())
 
+        // Accept-Language: zh-CN 时响应头强制携带 UTF-8 且中文文案无乱码
+        val zhBadRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(baseUri)
+                    .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                    .header("Authorization", "Bearer $adminToken")
+                    .header("Accept-Language", "zh-CN")
+                    .POST(
+                        HttpRequest.BodyPublishers.ofString(
+                            objectMapper.writeValueAsString(
+                                mapOf("name" to "", "nodes" to emptyList<Any>(), "edges" to emptyList<Any>()),
+                            ),
+                        ),
+                    ).build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(400, zhBadRes.statusCode())
+        val contentType = zhBadRes.headers().firstValue("Content-Type").orElse("")
+        assertTrue(contentType.lowercase().contains("charset=utf-8"), "contentType=$contentType")
+        assertTrue(zhBadRes.body().contains("工作流定义参数或节点连线无效"), "body=${zhBadRes.body()}")
+
         // 存在未连接到触发器的独立执行节点返回 400
         val orphanActionRes =
             sendJson(

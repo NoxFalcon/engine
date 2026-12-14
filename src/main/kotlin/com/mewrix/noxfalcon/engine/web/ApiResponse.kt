@@ -211,6 +211,9 @@ class ApiResponseStatusAdvice : ResponseBodyAdvice<ApiResponse<*>> {
         response: ServerHttpResponse,
     ): ApiResponse<*>? {
         body?.let { response.setStatusCode(it.httpStatus) }
+        if (selectedContentType.isCompatibleWith(MediaType.APPLICATION_JSON) && selectedContentType.charset == null) {
+            response.headers.contentType = MediaType(MediaType.APPLICATION_JSON, Charsets.UTF_8)
+        }
         return body
     }
 }
