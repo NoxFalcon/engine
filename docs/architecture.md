@@ -17,8 +17,12 @@ flowchart LR
     TalonController --> EnrollmentTokenManager
     TalonController --> DeviceRegistry
     TalonWS --> DeviceRegistry
+    TalonWS --> DeviceHeartbeatMapper["device.DeviceHeartbeatMapper"]
+    DeviceController --> DeviceHeartbeatMapper
+    DeviceController --> TalonWS
     EnrollmentTokenManager --> DataDB
     DeviceRegistry --> DataDB
+    DeviceHeartbeatMapper --> DataDB
     TalonFilter --> TalonVerifier["device.TalonRequestVerifier"]
     TalonVerifier --> DeviceRegistry
     AuthController --> AccountMapper["account.AccountMapper"]
@@ -50,6 +54,6 @@ flowchart LR
 | `account` | 首次启动生成 `admin` 账户（固定 `id = 1`、Argon2id 哈希），初始密码写入 `<home>/secrets/` | [认证与会话模块](modules/auth.md) |
 | `session` | 签发 32 字节不透明随机 Bearer 令牌，库内仅存 SHA-256 摘要，支持过期清理与全量吊销 | [认证与会话模块](modules/auth.md) |
 | `auth` | `AuthFilter`（`OncePerRequestFilter`）保护 `/api/**`（放行 `/api/v1/auth/login` 与 `/api/v1/talon/`），提供登录、登出与凭据修改接口 | [认证与会话模块](modules/auth.md) |
-| `device` | 一次性注册码签发与定时清理、基于 Ed25519/X25519 双公钥的设备注册与 CRUD、WebSocket 长连接会话管理，以及 `TalonRequestFilter` 时间戳/签名校验 | [设备接入与安全模块](modules/device.md) |
+| `device` | 一次性注册码签发与定时清理、基于 Ed25519/X25519 双公钥的设备注册与 CRUD、WebSocket 长连接与 Protobuf 心跳落库，以及 `TalonRequestFilter` 时间戳/签名校验 | [设备接入与安全模块](modules/device.md) |
 | `i18n` | 基于 `Accept-Language` 解析 `ApiErrorCode.tag`，缺省语言固定回落英文 | [Web 响应与国际化模块](modules/web.md) |
 | `web` | 统一响应体 `ApiResponse`、状态码自动回写 `ApiResponseStatusAdvice`、全局异常兜底 `GlobalExceptionHandler` 与 `WebCorsConfiguration` | [Web 响应与国际化模块](modules/web.md) |

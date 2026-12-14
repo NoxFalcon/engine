@@ -53,6 +53,16 @@
 | `expires_at` | `INTEGER` | `NOT NULL` | 过期时间（Unix 秒） |
 | `created_at` | `INTEGER` | `NOT NULL` | 创建时间（Unix 秒） |
 
+### `device_heartbeats`（设备心跳运行信息）
+
+| 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `public_key` | `TEXT` | `PRIMARY KEY` / FK `devices(public_key) ON DELETE CASCADE` | 设备唯一标识（删除设备时级联清理） |
+| `os` | `TEXT` | `NOT NULL` | 操作系统名称 |
+| `arch` | `TEXT` | `NOT NULL` | CPU 架构 |
+| `agent_version` | `TEXT` | `NOT NULL` | `talon` 版本号 |
+| `last_seen_at` | `INTEGER` | `NOT NULL` | 最近一次心跳时间（Unix 秒） |
+
 ## 4. Flyway 迁移命名约定
 
 - 所有迁移脚本统一使用 **Unix 秒级时间戳** 作为版本号：`V<unix_seconds>__<description>.sql`。
