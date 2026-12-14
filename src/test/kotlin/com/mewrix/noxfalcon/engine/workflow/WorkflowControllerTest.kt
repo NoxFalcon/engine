@@ -195,6 +195,145 @@ class WorkflowControllerTest {
             )
         assertEquals(404, afterDeleteRes.statusCode())
         assertTrue(afterDeleteRes.body().contains("WORKFLOW_NOT_FOUND"))
+
+        // 不支持的触发器类型返回 400
+        val unsupportedTriggerRes =
+            sendJson(
+                method = "POST",
+                uri = baseUri,
+                payload =
+                    mapOf(
+                        "name" to "unsupported-trigger",
+                        "nodes" to listOf(mapOf("id" to "t1", "type" to "trigger.webhook")),
+                        "edges" to emptyList<Any>(),
+                    ),
+                token = adminToken,
+            )
+        assertEquals(400, unsupportedTriggerRes.statusCode())
+        assertTrue(unsupportedTriggerRes.body().contains("INVALID_WORKFLOW_REQUEST"))
+
+        // 定时触发器缺少或非法 cron 表达式返回 400
+        val badCronRes =
+            sendJson(
+                method = "POST",
+                uri = baseUri,
+                payload =
+                    mapOf(
+                        "name" to "bad-cron",
+                        "nodes" to
+                            listOf(
+                                mapOf(
+                                    "id" to "t1",
+                                    "type" to "trigger.schedule",
+                                    "config" to mapOf("cron" to "invalid-cron"),
+                                ),
+                            ),
+                        "edges" to emptyList<Any>(),
+                    ),
+                token = adminToken,
+            )
+        assertEquals(400, badCronRes.statusCode())
+        assertTrue(badCronRes.body().contains("INVALID_WORKFLOW_REQUEST"))
+
+        // 缺少触发器返回 400
+        val noTriggerRes =
+            sendJson(
+                method = "POST",
+                uri = baseUri,
+                payload =
+                    mapOf(
+                        "name" to "no-trigger",
+                        "nodes" to
+                            listOf(
+                                mapOf(
+                                    "id" to "s1",
+                                    "type" to "device.shell",
+                                    "config" to mapOf("deviceId" to "d1", "script" to "id"),
+                                ),
+                            ),
+                        "edges" to emptyList<Any>(),
+                    ),
+                token = adminToken,
+            )
+        assertEquals(400, noTriggerRes.statusCode())
+        assertTrue(noTriggerRes.body().contains("INVALID_WORKFLOW_REQUEST"))
+
+        // 触发器存在上游入边返回 400
+        val triggerWithIncomingRes =
+            sendJson(
+                method = "POST",
+                uri = baseUri,
+                payload =
+                    mapOf(
+                        "name" to "trigger-with-incoming",
+                        "nodes" to
+                            listOf(
+                                mapOf("id" to "t1", "type" to "trigger.manual"),
+                                mapOf("id" to "t2", "type" to "trigger.manual"),
+                            ),
+                        "edges" to listOf(mapOf("id" to "e1", "source" to "t1", "target" to "t2")),
+                    ),
+                token = adminToken,
+            )
+        assertEquals(400, triggerWithIncomingRes.statusCode())
+        assertTrue(triggerWithIncomingRes.body().contains("INVALID_WORKFLOW_REQUEST"))
+
+        // 多个独立触发器接入同一工作流允许创建（201 Created）
+        val multiTriggerRes =
+            sendJson(
+                method = "POST",
+                uri = baseUri,
+                payload =
+                    mapOf(
+                        "name" to "multi-trigger-valid",
+                        "nodes" to
+                            listOf(
+                                mapOf("id" to "t1", "type" to "trigger.manual"),
+                                mapOf(
+                                    "id" to "t2",
+                                    "type" to "trigger.schedule",
+                                    "disabled" to true,
+                                    "config" to mapOf("cron" to "0 */5 * * * *"),
+                                ),
+                                mapOf(
+                                    "id" to "s1",
+                                    "type" to "device.shell",
+                                    "config" to mapOf("deviceId" to "d1", "script" to "id"),
+                                ),
+                            ),
+                        "edges" to
+                            listOf(
+                                mapOf("id" to "e1", "source" to "t1", "target" to "s1"),
+                                mapOf("id" to "e2", "source" to "t2", "target" to "s1"),
+                            ),
+                    ),
+                token = adminToken,
+            )
+        assertEquals(201, multiTriggerRes.statusCode())
+
+        // 存在未连接到触发器的独立执行节点返回 400
+        val orphanActionRes =
+            sendJson(
+                method = "POST",
+                uri = baseUri,
+                payload =
+                    mapOf(
+                        "name" to "orphan-action",
+                        "nodes" to
+                            listOf(
+                                mapOf("id" to "t1", "type" to "trigger.manual"),
+                                mapOf(
+                                    "id" to "s1",
+                                    "type" to "device.shell",
+                                    "config" to mapOf("deviceId" to "d1", "script" to "id"),
+                                ),
+                            ),
+                        "edges" to emptyList<Any>(),
+                    ),
+                token = adminToken,
+            )
+        assertEquals(400, orphanActionRes.statusCode())
+        assertTrue(orphanActionRes.body().contains("INVALID_WORKFLOW_REQUEST"))
     }
 
     private fun loginAsAdmin(): String {

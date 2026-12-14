@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
+import org.springframework.scheduling.support.CronExpression
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -21,7 +22,52 @@ import org.springframework.web.bind.annotation.RestController
 import tools.jackson.core.type.TypeReference
 import tools.jackson.databind.ObjectMapper
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
+
+/**
+ * 工作流节点分类：将触发器节点与普通执行节点明确区分为独立类别。
+ */
+enum class WorkflowNodeKind {
+    /** 触发器节点（工作流唯一入口，仅支持手动与定时触发）。 */
+    TRIGGER,
+
+    /** 动作执行节点（如设备 Shell 执行）。 */
+    ACTION,
+}
+
+/**
+ * 工作流内置节点类型常量与分类工具。
+ */
+object WorkflowNodeTypes {
+    const val TRIGGER_MANUAL = "trigger.manual"
+    const val TRIGGER_SCHEDULE = "trigger.schedule"
+    const val DEVICE_SHELL = "device.shell"
+
+    /** 当前支持的触发器类型集合（手动、定时）。 */
+    val TRIGGER_TYPES = setOf(TRIGGER_MANUAL, TRIGGER_SCHEDULE)
+
+    /**
+     * 判断节点类型是否属于触发器类别。
+     *
+     * @param type 节点类型标识
+     * @return 属于触发器返回 `true`
+     */
+    fun isTrigger(type: String): Boolean = TRIGGER_TYPES.contains(type)
+
+    /**
+     * 解析节点类型所属分类。
+     *
+     * @param type 节点类型标识
+     * @return [WorkflowNodeKind] 枚举值
+     */
+    fun kindOf(type: String): WorkflowNodeKind =
+        if (isTrigger(type)) {
+            WorkflowNodeKind.TRIGGER
+        } else {
+            WorkflowNodeKind.ACTION
+        }
+}
 
 /**
  * 工作流模块错误码定义。
@@ -276,6 +322,7 @@ class WorkflowController(
     private val workflowMapper: WorkflowMapper,
     private val workflowRunMapper: WorkflowRunMapper,
     private val workflowRunner: WorkflowRunner,
+    private val workflowTriggerScheduler: WorkflowTriggerScheduler,
     private val objectMapper: ObjectMapper,
     private val responseFactory: ApiResponseFactory,
 ) {
@@ -329,6 +376,7 @@ class WorkflowController(
             createdAt = now,
             updatedAt = now,
         )
+        workflowTriggerScheduler.syncWorkflow(id)
 
         return responseFactory.created(
             WorkflowDetailResponse(
@@ -397,6 +445,7 @@ class WorkflowController(
             edgesJson = edgesJson,
             updatedAt = now,
         )
+        workflowTriggerScheduler.syncWorkflow(id)
 
         return responseFactory.ok(
             WorkflowDetailResponse(
@@ -426,6 +475,7 @@ class WorkflowController(
         if (workflowMapper.deleteById(id) <= 0) {
             return responseFactory.error(WorkflowErrorCode.WORKFLOW_NOT_FOUND)
         }
+        workflowTriggerScheduler.unscheduleWorkflow(id)
         return responseFactory.ok()
     }
 
@@ -517,12 +567,25 @@ class WorkflowController(
             return false
         }
         val nodeIds = HashSet<String>(nodes.size)
+        val triggerIds = HashSet<String>()
         for (node in nodes) {
             val nodeId = node.id.trim()
             if (nodeId.isEmpty() || node.type.isBlank() || node.typeVersion < 1 || !nodeIds.add(nodeId)) {
                 return false
             }
+            if (!isValidTriggerNode(node)) {
+                return false
+            }
+            if (WorkflowNodeTypes.isTrigger(node.type)) {
+                triggerIds.add(nodeId)
+            }
         }
+        if (triggerIds.isEmpty()) {
+            return false
+        }
+
+        val outgoing = HashMap<String, MutableList<String>>()
+        val incomingCount = HashMap<String, Int>()
         for (edge in edges) {
             val source = edge.source.trim()
             val target = edge.target.trim()
@@ -531,6 +594,62 @@ class WorkflowController(
             }
             if (!nodeIds.contains(source) || !nodeIds.contains(target)) {
                 return false
+            }
+            // 触发器只能作为起点，不能拥有上游入边
+            if (triggerIds.contains(target)) {
+                return false
+            }
+            outgoing.computeIfAbsent(source) { ArrayList() }.add(target)
+            incomingCount[target] = (incomingCount[target] ?: 0) + 1
+        }
+
+        // 所有非触发器节点必须存在前置连线，且必须从至少一个触发器可达（多源 BFS）
+        for (nodeId in nodeIds) {
+            if (!triggerIds.contains(nodeId) && (incomingCount[nodeId] ?: 0) == 0) {
+                return false
+            }
+        }
+        val visited = HashSet<String>(nodeIds.size)
+        val queue = ArrayDeque<String>(triggerIds.size)
+        for (triggerId in triggerIds) {
+            visited.add(triggerId)
+            queue.addLast(triggerId)
+        }
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            for (next in outgoing[current].orEmpty()) {
+                if (visited.add(next)) {
+                    queue.addLast(next)
+                }
+            }
+        }
+        return visited.size == nodeIds.size
+    }
+
+    /**
+     * 校验触发器节点类型与配置参数：当前仅允许 `trigger.manual` 与 `trigger.schedule`。
+     *
+     * @param node 画布节点定义
+     * @return 非触发器节点或触发器校验通过返回 `true`
+     */
+    private fun isValidTriggerNode(node: WorkflowNode): Boolean {
+        if (!node.type.startsWith("trigger.")) {
+            return true
+        }
+        if (!WorkflowNodeTypes.TRIGGER_TYPES.contains(node.type)) {
+            return false
+        }
+        if (node.type == WorkflowNodeTypes.TRIGGER_SCHEDULE) {
+            val cron = (node.config["cron"] as? String)?.trim().orEmpty()
+            if (cron.isEmpty() || !CronExpression.isValidExpression(cron)) {
+                return false
+            }
+            val rawTimezone = node.config["timezone"]
+            if (rawTimezone != null) {
+                val timezone = (rawTimezone as? String)?.trim().orEmpty()
+                if (timezone.isEmpty() || runCatching { ZoneId.of(timezone) }.isFailure) {
+                    return false
+                }
             }
         }
         return true

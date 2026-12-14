@@ -124,11 +124,13 @@ class WorkflowRunnerTest {
                     "name" to "cyclic-flow",
                     "nodes" to
                         listOf(
-                            mapOf("id" to "a", "type" to "trigger.manual"),
-                            mapOf("id" to "b", "type" to "trigger.manual"),
+                            mapOf("id" to "t1", "type" to "trigger.manual"),
+                            mapOf("id" to "a", "type" to "device.shell"),
+                            mapOf("id" to "b", "type" to "device.shell"),
                         ),
                     "edges" to
                         listOf(
+                            mapOf("id" to "e0", "source" to "t1", "target" to "a"),
                             mapOf("id" to "e1", "source" to "a", "target" to "b"),
                             mapOf("id" to "e2", "source" to "b", "target" to "a"),
                         ),

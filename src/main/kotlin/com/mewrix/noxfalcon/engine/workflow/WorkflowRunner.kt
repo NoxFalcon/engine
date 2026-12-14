@@ -49,7 +49,7 @@ class WorkflowRunner(
 
         val nodes = objectMapper.readValue(workflow.nodesJson, NODE_LIST_TYPE)
         val edges = objectMapper.readValue(workflow.edgesJson, EDGE_LIST_TYPE)
-        if (nodes.isEmpty()) {
+        if (nodes.isEmpty() || !hasValidTriggerRoots(nodes, edges)) {
             throw WorkflowRunException(WorkflowErrorCode.INVALID_WORKFLOW_REQUEST)
         }
         if (hasCycle(nodes, edges)) {
@@ -264,7 +264,9 @@ class WorkflowRunner(
         }
 
         return when (node.type) {
-            NODE_TYPE_MANUAL_TRIGGER -> {
+            WorkflowNodeTypes.TRIGGER_MANUAL,
+            WorkflowNodeTypes.TRIGGER_SCHEDULE,
+            -> {
                 workflowRunMapper.completeNodeRun(
                     runId = runId,
                     nodeId = node.id,
@@ -277,7 +279,7 @@ class WorkflowRunner(
                 true
             }
 
-            NODE_TYPE_DEVICE_SHELL -> {
+            WorkflowNodeTypes.DEVICE_SHELL -> {
                 dispatchShellNode(runId, node, now)
                 false
             }
@@ -338,6 +340,28 @@ class WorkflowRunner(
     }
 
     /**
+     * 校验工作流至少包含一个触发器节点，触发器无上游入边，且所有非触发器节点均从触发器可达。
+     *
+     * @param nodes 节点列表
+     * @param edges 有向边列表
+     * @return 校验通过返回 `true`
+     */
+    private fun hasValidTriggerRoots(
+        nodes: List<WorkflowNode>,
+        edges: List<WorkflowEdge>,
+    ): Boolean {
+        val triggerIds = nodes.filter { WorkflowNodeTypes.isTrigger(it.type) }.mapTo(HashSet()) { it.id }
+        if (triggerIds.isEmpty()) {
+            return false
+        }
+        if (edges.any { triggerIds.contains(it.target) }) {
+            return false
+        }
+        val targets = edges.mapTo(HashSet()) { it.target }
+        return nodes.all { triggerIds.contains(it.id) || targets.contains(it.id) }
+    }
+
+    /**
      * 使用 Kahn 拓扑排序检测有向图是否存在环。
      *
      * @param nodes 节点列表
@@ -372,8 +396,6 @@ class WorkflowRunner(
     }
 
     companion object {
-        private const val NODE_TYPE_MANUAL_TRIGGER = "trigger.manual"
-        private const val NODE_TYPE_DEVICE_SHELL = "device.shell"
         private val NODE_LIST_TYPE = object : TypeReference<List<WorkflowNode>>() {}
         private val EDGE_LIST_TYPE = object : TypeReference<List<WorkflowEdge>>() {}
     }
