@@ -2,11 +2,17 @@
 
 ## 1. 画布模型与节点类型
 
-- **画布定义（`workflows`）**：工作流由节点列表（`nodes`）与有向连线列表（`edges`）构成，保存时校验工作流名称、节点 ID 非空且不重复、节点类型合法、连线端点均存在于当前节点集合且不出现自环。
-- **支持节点类型（`WorkflowNodeType`）**：
-  - `trigger.manual`：手动触发起点节点，无前置条件即可直接完成为 `SUCCEEDED`。
-  - `device.shell`：设备 Shell 执行节点，通过 `parameters` 指定 `deviceId`、`script` 与可选 `timeoutSeconds`，由 `WorkflowRunner` 调用内部 `DeviceTaskDispatcher.dispatchShell` 向目标在线设备下发任务。
-- **节点禁用（`disabled`）**：任意节点可标记 `disabled = true`，执行器遇到禁用节点时直接将其记为 `SKIPPED` 并继续放行下游拓扑节点。
+- **画布定义（`workflows`）**：工作流由节点列表（`nodes`）与有向连线列表（`edges`）构成。保存与运行时共同校验工作流名称、节点 ID 非空且不重复、连线端点有效且无自环，并强制：
+  1. 至少包含 **1 个** 触发器节点（可多个并存）；
+  2. 触发器节点不得拥有上游入边；
+  3. 所有非触发器节点必须存在上游入边且从至少一个触发器可达（多源 BFS 校验），不允许无触发器前置的节点。
+- **节点分类与支持类型（`WorkflowNodeKind` / `WorkflowNodeTypes`）**：
+  - `TRIGGER` 类（独立触发器节点类别，当前仅支持以下两种）：
+    - `trigger.manual`（`ManualTriggerHandler`）：手动触发起点节点。
+    - `trigger.schedule`（`ScheduleTriggerHandler`）：定时触发起点节点，需在 `config` 中配置合法的 Spring 6 位 Cron 表达式 `cron` 及可选 `timezone`（`ZoneId`）。
+  - `ACTION` 类：
+    - `device.shell`：设备 Shell 执行节点，通过 `config` 指定 `deviceId`、`script` 与可选 `timeoutSeconds`，由 `WorkflowRunner` 调用内部 `DeviceTaskDispatcher.dispatchShell` 向目标在线设备下发任务。
+- **节点禁用（`disabled`）**：任意节点可标记 `disabled = true`。定时触发器禁用后不会注册 Cron 调度；执行阶段遇到禁用节点直接记为 `SKIPPED`。
 
 ## 2. 事件驱动 DAG 执行流程
 
@@ -36,6 +42,8 @@ sequenceDiagram
 
 ## 3. 核心机制
 
+- **触发器调度引擎（`WorkflowTriggerEngine`）**：通过 `WorkflowTriggerHandler` SPI 统一管理触发器校验、应用就绪全量加载（`ApplicationReadyEvent`）、工作流增删改热同步与停机释放；`ScheduleTriggerHandler` 使用独立的 4 线程 `ThreadPoolTaskScheduler`（`workflow-trigger-`）调度 Cron 任务，与系统定时清理池隔离。
+- **多触发器分支隔离**：当定时触发器拉起工作流时，会携带 `triggerNodeId` 调用 `WorkflowRunner.startRun`，仅激活本次触发的触发器节点；其余未触发的触发器节点及仅依赖它们的下游分支自动记为 `SKIPPED`，多触发器汇合节点在至少一个上游 `SUCCEEDED` 时继续执行。
 - **Kahn 算法成环校验**：启动运行前对有向图执行入度统计与队列遍历，若已访问节点数小于总节点数则拒绝执行并返回 `400 WORKFLOW_CYCLE_DETECTED`。
 - **按 `runId` 并发保护**：`WorkflowRunner` 为每个活跃 `runId` 维护独立 `ReentrantLock`，确保初始推进与 `DeviceTaskCompletedEvent` 异步回调对同一运行实例的状态机转换串行有序，并在运行收敛到终态后释放锁对象。
 - **去耦合事件通知**：`TalonWebSocketHandler` 与 `WorkflowRunner` 之间通过 Spring `ApplicationEventPublisher` / `@EventListener` 传递 `DeviceTaskCompletedEvent`，避免 `device` 与 `workflow` 模块产生循环依赖。

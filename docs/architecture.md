@@ -26,6 +26,11 @@ flowchart LR
     WorkflowController --> WorkflowMapper["workflow.WorkflowMapper"]
     WorkflowController --> WorkflowRunMapper["workflow.WorkflowRunMapper"]
     WorkflowController --> WorkflowRunner["workflow.WorkflowRunner"]
+    WorkflowController --> WorkflowTriggerEngine["workflow.WorkflowTriggerEngine"]
+    WorkflowTriggerEngine --> WorkflowMapper
+    WorkflowTriggerEngine --> WorkflowRunner
+    WorkflowTriggerEngine --> ManualTriggerHandler["workflow.ManualTriggerHandler"]
+    WorkflowTriggerEngine --> ScheduleTriggerHandler["workflow.ScheduleTriggerHandler"]
     WorkflowRunner --> WorkflowRunMapper
     WorkflowRunner --> DeviceTaskDispatcher
     TalonWS -.->|"DeviceTaskCompletedEvent"| WorkflowRunner
