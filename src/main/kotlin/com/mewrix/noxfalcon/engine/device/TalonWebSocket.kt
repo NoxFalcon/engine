@@ -1,14 +1,20 @@
 package com.mewrix.noxfalcon.engine.device
 
+import com.google.protobuf.InvalidProtocolBufferException
+import com.mewrix.noxfalcon.protocol.talon.v1.TalonFrame
+import com.mewrix.noxfalcon.protocol.talon.v1.heartbeatAck
+import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
 import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Configuration
 import org.springframework.stereotype.Component
+import org.springframework.web.socket.BinaryMessage
 import org.springframework.web.socket.CloseStatus
 import org.springframework.web.socket.WebSocketSession
 import org.springframework.web.socket.config.annotation.EnableWebSocket
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 import org.springframework.web.socket.handler.AbstractWebSocketHandler
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -40,6 +46,66 @@ class TalonWebSocketHandler(
             runCatching { previous.close(CloseStatus.GOING_AWAY) }
         }
         log.info("Talon WebSocket connected: device={}", publicKey)
+    }
+
+    /**
+     * 解析设备发送的 Protobuf 二进制帧并按负载类型分发处理。
+     *
+     * @param session 当前 WebSocket 会话
+     * @param message 二进制消息帧
+     */
+    override fun handleBinaryMessage(
+        session: WebSocketSession,
+        message: BinaryMessage,
+    ) {
+        val publicKey = session.attributes[ATTR_DEVICE_KEY] as? String ?: return
+        val frame =
+            try {
+                TalonFrame.parseFrom(message.payload)
+            } catch (ex: InvalidProtocolBufferException) {
+                log.warn("Invalid protobuf frame from device={}", publicKey, ex)
+                runCatching { session.close(CloseStatus.BAD_DATA) }
+                return
+            }
+
+        if (frame.protocolVersion != SUPPORTED_PROTOCOL_VERSION) {
+            log.warn(
+                "Unsupported protocol version {} from device={}",
+                frame.protocolVersion,
+                publicKey,
+            )
+            runCatching { session.close(CloseStatus.POLICY_VIOLATION) }
+            return
+        }
+
+        when (frame.payloadCase) {
+            TalonFrame.PayloadCase.HEARTBEAT -> handleHeartbeat(session, frame)
+            else -> log.debug("Ignored talon frame payload={} from device={}", frame.payloadCase, publicKey)
+        }
+    }
+
+    /**
+     * 处理设备心跳帧并回传 `HeartbeatAck` 确认帧。
+     *
+     * @param session 当前 WebSocket 会话
+     * @param request 接收到的心跳帧
+     */
+    private fun handleHeartbeat(
+        session: WebSocketSession,
+        request: TalonFrame,
+    ) {
+        val now = Instant.now().epochSecond
+        val ack =
+            talonFrame {
+                protocolVersion = SUPPORTED_PROTOCOL_VERSION
+                id = request.id
+                timestamp = now
+                heartbeatAck =
+                    heartbeatAck {
+                        serverTime = now
+                    }
+            }
+        session.sendMessage(BinaryMessage(ack.toByteArray()))
     }
 
     /**
@@ -97,6 +163,7 @@ class TalonWebSocketHandler(
 
     companion object {
         const val WS_PATH = "/api/v1/talon/ws"
+        const val SUPPORTED_PROTOCOL_VERSION = 1
         private const val ATTR_DEVICE_KEY = "talon.device.publicKey"
     }
 }

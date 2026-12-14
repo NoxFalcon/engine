@@ -1,6 +1,9 @@
 package com.mewrix.noxfalcon.engine.device
 
 import com.mewrix.noxfalcon.engine.AppContextConfiguration
+import com.mewrix.noxfalcon.protocol.talon.v1.TalonFrame
+import com.mewrix.noxfalcon.protocol.talon.v1.heartbeat
+import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -12,16 +15,21 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.WebSocket
 import java.net.http.WebSocketHandshakeException
+import java.nio.ByteBuffer
 import java.nio.file.Path
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.TimeUnit
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -80,14 +88,32 @@ class TalonWebSocketTest {
                 }.sign()
         val signatureB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(signature)
 
+        val ackFuture = CompletableFuture<ByteArray>()
+        val binaryBuffer = ByteArrayOutputStream()
         val ws =
             client
                 .newWebSocketBuilder()
                 .header(TalonRequestVerifier.TIMESTAMP_HEADER, timestamp)
                 .header(TalonRequestVerifier.PUBLIC_KEY_HEADER, publicKey)
                 .header(TalonRequestVerifier.SIGNATURE_HEADER, signatureB64)
-                .buildAsync(wsUri, object : WebSocket.Listener {})
-                .join()
+                .buildAsync(
+                    wsUri,
+                    object : WebSocket.Listener {
+                        override fun onBinary(
+                            webSocket: WebSocket,
+                            data: ByteBuffer,
+                            last: Boolean,
+                        ): CompletionStage<*>? {
+                            val bytes = ByteArray(data.remaining())
+                            data.get(bytes)
+                            binaryBuffer.writeBytes(bytes)
+                            if (last) {
+                                ackFuture.complete(binaryBuffer.toByteArray())
+                            }
+                            return super.onBinary(webSocket, data, last)
+                        }
+                    },
+                ).join()
 
         // 等待服务端异步触发 afterConnectionEstablished 并注册在线会话
         val connectDeadline = System.currentTimeMillis() + 2000
@@ -95,6 +121,27 @@ class TalonWebSocketTest {
             Thread.sleep(20)
         }
         assertTrue(talonWebSocketHandler.isOnline(publicKey))
+
+        // 发送 Protobuf 心跳帧，验证服务端回传匹配的 HeartbeatAck
+        val heartbeatFrame =
+            talonFrame {
+                protocolVersion = 1
+                id = "hb-1"
+                this.timestamp = Instant.now().epochSecond
+                heartbeat =
+                    heartbeat {
+                        os = "linux"
+                        arch = "amd64"
+                        agentVersion = "0.1.0"
+                    }
+            }
+        ws.sendBinary(ByteBuffer.wrap(heartbeatFrame.toByteArray()), true).join()
+        val ackBytes = ackFuture.get(3, TimeUnit.SECONDS)
+        val ackFrame = TalonFrame.parseFrom(ackBytes)
+        assertEquals(1, ackFrame.protocolVersion)
+        assertEquals("hb-1", ackFrame.id)
+        assertTrue(ackFrame.hasHeartbeatAck())
+        assertTrue(ackFrame.heartbeatAck.serverTime > 0)
 
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
         // 等待服务端异步处理关闭帧并清理活跃连接表
