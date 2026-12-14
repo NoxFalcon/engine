@@ -12,8 +12,10 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 
@@ -103,6 +105,17 @@ data class DeviceDetailResponse(
 )
 
 /**
+ * 重命名设备的请求载荷。
+ *
+ * @property name 新的设备显示名称
+ */
+@Schema(description = "重命名设备请求载荷")
+data class RenameDeviceRequest(
+    @field:Schema(description = "新的设备显示名称", example = "workstation-02")
+    val name: String,
+)
+
+/**
  * 设备接入与管理 REST 接口控制器。
  */
 @Tag(name = "Device", description = "设备注册与管理接口")
@@ -176,6 +189,50 @@ class DeviceController(
     }
 
     /**
+     * 按设备唯一标识（Ed25519 公钥）更新设备显示名称。
+     *
+     * @param id 设备唯一标识
+     * @param request 重命名请求体
+     * @return 更新后的设备详情响应
+     */
+    @Operation(
+        summary = "重命名设备",
+        description = "需要管理员 Bearer 令牌鉴权；按设备唯一标识更新已注册设备的显示名称。",
+        security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
+    )
+    @PatchMapping("/{id}")
+    fun renameDevice(
+        @Parameter(description = "设备唯一标识（Base64URL 无填充 Ed25519 公钥）")
+        @PathVariable id: String,
+        @RequestBody request: RenameDeviceRequest,
+    ): ApiResponse<DeviceDetailResponse> {
+        val trimmedName = request.name.trim()
+        if (trimmedName.isEmpty() || trimmedName.length > MAX_DEVICE_NAME_LENGTH) {
+            return responseFactory.error(DeviceErrorCode.INVALID_DEVICE_REQUEST)
+        }
+        val normalizedKey =
+            deviceRegistry.normalizeEd25519PublicKey(id)
+                ?: return responseFactory.error(DeviceErrorCode.DEVICE_NOT_FOUND)
+        val updated =
+            deviceRegistry.renameByPublicKey(normalizedKey, trimmedName)
+                ?: return responseFactory.error(DeviceErrorCode.DEVICE_NOT_FOUND)
+
+        val heartbeat = deviceHeartbeatMapper.findByPublicKey(updated.publicKey)
+        return responseFactory.ok(
+            DeviceDetailResponse(
+                id = updated.publicKey,
+                name = updated.name,
+                online = talonWebSocketHandler.isOnline(updated.publicKey),
+                registeredAt = updated.registeredAt,
+                os = heartbeat?.os,
+                arch = heartbeat?.arch,
+                agentVersion = heartbeat?.agentVersion,
+                lastSeenAt = heartbeat?.lastSeenAt,
+            ),
+        )
+    }
+
+    /**
      * 按设备唯一标识（Ed25519 公钥）移除已注册设备。
      *
      * @param id 设备唯一标识
@@ -219,5 +276,9 @@ class DeviceController(
                 expiresAt = issued.expiresAt,
             ),
         )
+    }
+
+    companion object {
+        private const val MAX_DEVICE_NAME_LENGTH = 128
     }
 }

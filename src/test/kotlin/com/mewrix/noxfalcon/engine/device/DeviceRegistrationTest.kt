@@ -226,6 +226,33 @@ class DeviceRegistrationTest {
         assertTrue(detailJson["data"]["lastSeenAt"].isNull)
         assertTrue(detailJson["data"]["updatedAt"] == null)
 
+        // 重命名设备：空白名称返回 400，合法名称返回 200 且详情名称更新
+        val blankRenameRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(detailUri)
+                    .header("Authorization", "Bearer $adminToken")
+                    .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                    .method("PATCH", HttpRequest.BodyPublishers.ofString("""{"name":"   "}"""))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(400, blankRenameRes.statusCode())
+
+        val renameRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(detailUri)
+                    .header("Authorization", "Bearer $adminToken")
+                    .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                    .method("PATCH", HttpRequest.BodyPublishers.ofString("""{"name":"workstation-renamed"}"""))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, renameRes.statusCode())
+        val renameJson = objectMapper.readTree(renameRes.body())
+        assertEquals("workstation-renamed", renameJson["data"]["name"].asString())
+
         val missingDetailRes =
             client.send(
                 HttpRequest

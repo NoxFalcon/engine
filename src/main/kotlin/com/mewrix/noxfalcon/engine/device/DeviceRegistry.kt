@@ -83,6 +83,24 @@ class DeviceRegistry(
     fun listAll(): List<RegisteredDevice> = deviceMapper.listAll()
 
     /**
+     * 按规范化后的 Ed25519 公钥更新已注册设备显示名称。
+     *
+     * @param normalizedPublicKey 规范化后的 Ed25519 公钥
+     * @param name 去除首尾空白后的新名称
+     * @return 更新后的设备记录，设备不存在时返回 `null`
+     */
+    fun renameByPublicKey(
+        normalizedPublicKey: String,
+        name: String,
+    ): RegisteredDevice? {
+        val now = Instant.now().epochSecond
+        if (deviceMapper.updateName(normalizedPublicKey, name, now) == 0) {
+            return null
+        }
+        return deviceMapper.findByPublicKey(normalizedPublicKey)
+    }
+
+    /**
      * 按规范化后的 Ed25519 公钥删除已注册设备。
      *
      * @param normalizedPublicKey 规范化后的 Ed25519 公钥

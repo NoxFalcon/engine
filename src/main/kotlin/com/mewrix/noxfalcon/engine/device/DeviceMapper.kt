@@ -4,6 +4,7 @@ import org.apache.ibatis.annotations.Delete
 import org.apache.ibatis.annotations.Insert
 import org.apache.ibatis.annotations.Param
 import org.apache.ibatis.annotations.Select
+import org.apache.ibatis.annotations.Update
 
 /**
  * 设备表 MyBatis 映射接口，作用于 `data.db` 的 `devices` 表。
@@ -72,6 +73,28 @@ interface DeviceMapper {
         @Param("encPublicKey") encPublicKey: String,
         @Param("name") name: String,
         @Param("registeredAt") registeredAt: Long,
+        @Param("updatedAt") updatedAt: Long,
+    ): Int
+
+    /**
+     * 按设备公钥更新设备显示名称与更新时间。
+     *
+     * @param publicKey 规范化后的 Ed25519 公钥
+     * @param name 新设备名称
+     * @param updatedAt 更新时间（Unix 秒）
+     * @return 受影响行数
+     */
+    @Update(
+        """
+        UPDATE devices
+        SET name = #{name},
+            updated_at = #{updatedAt}
+        WHERE public_key = #{publicKey}
+        """,
+    )
+    fun updateName(
+        @Param("publicKey") publicKey: String,
+        @Param("name") name: String,
         @Param("updatedAt") updatedAt: Long,
     ): Int
 }
