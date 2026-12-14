@@ -43,6 +43,19 @@ interface DeviceHeartbeatMapper {
     ): DeviceHeartbeatRecord?
 
     /**
+     * 查询全部已上报设备的最近一次心跳运行信息。
+     *
+     * @return 心跳记录列表
+     */
+    @Select(
+        """
+        SELECT public_key, os, arch, agent_version, last_seen_at
+        FROM device_heartbeats
+        """,
+    )
+    fun listAll(): List<DeviceHeartbeatRecord>
+
+    /**
      * 插入或更新指定设备的心跳运行信息。
      *
      * @param publicKey 规范化后的 Ed25519 公钥

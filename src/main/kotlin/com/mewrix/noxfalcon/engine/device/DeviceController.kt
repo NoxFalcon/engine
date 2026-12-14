@@ -70,6 +70,14 @@ data class DeviceSummaryResponse(
     val name: String,
     @field:Schema(description = "设备当前是否在线")
     val online: Boolean,
+    @field:Schema(description = "操作系统名称", example = "linux", nullable = true)
+    val os: String? = null,
+    @field:Schema(description = "CPU 架构", example = "amd64", nullable = true)
+    val arch: String? = null,
+    @field:Schema(description = "talon 版本号", example = "0.1.0", nullable = true)
+    val agentVersion: String? = null,
+    @field:Schema(description = "最近一次心跳时间（Unix 秒级时间戳）", nullable = true)
+    val lastSeenAt: Long? = null,
 )
 
 /**
@@ -139,16 +147,23 @@ class DeviceController(
         security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
     )
     @GetMapping
-    fun listDevices(): ApiResponse<List<DeviceSummaryResponse>> =
-        responseFactory.ok(
+    fun listDevices(): ApiResponse<List<DeviceSummaryResponse>> {
+        val heartbeatsByKey = deviceHeartbeatMapper.listAll().associateBy { it.publicKey }
+        return responseFactory.ok(
             deviceRegistry.listAll().map {
+                val heartbeat = heartbeatsByKey[it.publicKey]
                 DeviceSummaryResponse(
                     id = it.publicKey,
                     name = it.name,
                     online = talonWebSocketHandler.isOnline(it.publicKey),
+                    os = heartbeat?.os,
+                    arch = heartbeat?.arch,
+                    agentVersion = heartbeat?.agentVersion,
+                    lastSeenAt = heartbeat?.lastSeenAt,
                 )
             },
         )
+    }
 
     /**
      * 按设备唯一标识（Ed25519 公钥）查询设备详情。
