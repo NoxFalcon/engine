@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 class TalonWebSocketHandler(
     private val deviceRegistry: DeviceRegistry,
     private val deviceHeartbeatMapper: DeviceHeartbeatMapper,
+    private val deviceTaskMapper: DeviceTaskMapper,
 ) : AbstractWebSocketHandler() {
     private val log = LoggerFactory.getLogger(javaClass)
     private val activeSessions = ConcurrentHashMap<String, WebSocketSession>()
@@ -81,8 +82,74 @@ class TalonWebSocketHandler(
 
         when (frame.payloadCase) {
             TalonFrame.PayloadCase.HEARTBEAT -> handleHeartbeat(session, publicKey, frame)
+            TalonFrame.PayloadCase.EXECUTE_SHELL_RESULT -> handleExecuteShellResult(publicKey, frame)
             else -> log.debug("Ignored talon frame payload={} from device={}", frame.payloadCase, publicKey)
         }
+    }
+
+    /**
+     * 向指定在线设备发送 Protobuf 二进制帧。
+     *
+     * @param normalizedPublicKey 规范化后的 Ed25519 公钥
+     * @param frame 待发送的 [TalonFrame]
+     * @return 发送成功返回 `true`，设备离线或发送失败返回 `false`
+     */
+    fun sendFrame(
+        normalizedPublicKey: String,
+        frame: TalonFrame,
+    ): Boolean {
+        val session = getSession(normalizedPublicKey) ?: return false
+        return try {
+            synchronized(session) {
+                if (!session.isOpen) {
+                    return false
+                }
+                session.sendMessage(BinaryMessage(frame.toByteArray()))
+            }
+            true
+        } catch (ex: Exception) {
+            log.warn("Failed to send frame to device={}", normalizedPublicKey, ex)
+            false
+        }
+    }
+
+    /**
+     * 处理设备回传的 Shell 执行结果并回写任务终态（校验任务归属当前设备）。
+     *
+     * @param publicKey 设备唯一标识
+     * @param frame 接收到的结果帧
+     */
+    private fun handleExecuteShellResult(
+        publicKey: String,
+        frame: TalonFrame,
+    ) {
+        val result = frame.executeShellResult
+        val existing = deviceTaskMapper.findByTaskId(result.taskId)
+        if (existing == null || existing.devicePublicKey != publicKey) {
+            log.warn(
+                "Ignored shell result for unknown or mismatched taskId={} from device={}",
+                result.taskId,
+                publicKey,
+            )
+            return
+        }
+
+        val status =
+            if (result.error.isBlank() && result.exitCode == 0) {
+                DeviceTaskStatus.SUCCEEDED.name
+            } else {
+                DeviceTaskStatus.FAILED.name
+            }
+        val finishedAt = if (result.finishedAt > 0) result.finishedAt else Instant.now().epochSecond
+        deviceTaskMapper.completeTask(
+            taskId = result.taskId,
+            status = status,
+            exitCode = result.exitCode,
+            stdout = result.stdout,
+            stderr = result.stderr,
+            error = result.error.ifBlank { null },
+            finishedAt = finishedAt,
+        )
     }
 
     /**
@@ -117,7 +184,9 @@ class TalonWebSocketHandler(
                         serverTime = now
                     }
             }
-        session.sendMessage(BinaryMessage(ack.toByteArray()))
+        synchronized(session) {
+            session.sendMessage(BinaryMessage(ack.toByteArray()))
+        }
     }
 
     /**

@@ -1,0 +1,87 @@
+package com.mewrix.noxfalcon.engine.device
+
+import com.mewrix.noxfalcon.protocol.talon.v1.executeShellRequest
+import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
+import org.springframework.stereotype.Component
+import java.time.Instant
+import java.util.UUID
+
+/**
+ * 设备原子任务下发器，供上层编排引擎向在线 `talon` 设备下发执行指令并记录任务状态。
+ */
+@Component
+class DeviceTaskDispatcher(
+    private val deviceRegistry: DeviceRegistry,
+    private val deviceTaskMapper: DeviceTaskMapper,
+    private val talonWebSocketHandler: TalonWebSocketHandler,
+) {
+    /**
+     * 向指定在线设备下发 Shell 脚本执行任务。
+     *
+     * @param devicePublicKey 目标设备公钥
+     * @param script Shell 脚本内容（非空）
+     * @param timeoutSeconds 超时时间（秒，必须大于 0）
+     * @return 已下发的任务记录
+     */
+    fun dispatchShell(
+        devicePublicKey: String,
+        script: String,
+        timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
+    ): DeviceTaskRecord {
+        require(script.isNotBlank()) { "Shell script must not be blank" }
+        require(timeoutSeconds > 0) { "Timeout seconds must be positive" }
+
+        val normalizedKey =
+            deviceRegistry.normalizeEd25519PublicKey(devicePublicKey)
+                ?: throw IllegalArgumentException("Invalid device public key")
+        deviceRegistry.findByPublicKey(normalizedKey)
+            ?: throw IllegalStateException("Device is not registered")
+        check(talonWebSocketHandler.isOnline(normalizedKey)) { "Device is offline" }
+
+        val taskId = UUID.randomUUID().toString()
+        val now = Instant.now().epochSecond
+        deviceTaskMapper.insert(
+            taskId = taskId,
+            devicePublicKey = normalizedKey,
+            action = ACTION_SHELL,
+            script = script,
+            timeoutSeconds = timeoutSeconds,
+            status = DeviceTaskStatus.PENDING.name,
+            createdAt = now,
+        )
+
+        val frame =
+            talonFrame {
+                protocolVersion = TalonWebSocketHandler.SUPPORTED_PROTOCOL_VERSION
+                id = taskId
+                timestamp = now
+                executeShellRequest =
+                    executeShellRequest {
+                        this.taskId = taskId
+                        this.script = script
+                        this.timeoutSeconds = timeoutSeconds
+                    }
+            }
+
+        if (!talonWebSocketHandler.sendFrame(normalizedKey, frame)) {
+            deviceTaskMapper.completeTask(
+                taskId = taskId,
+                status = DeviceTaskStatus.FAILED.name,
+                exitCode = null,
+                stdout = null,
+                stderr = null,
+                error = "Failed to dispatch frame over WebSocket",
+                finishedAt = Instant.now().epochSecond,
+            )
+            throw IllegalStateException("Failed to dispatch task to device")
+        }
+
+        deviceTaskMapper.updateStatus(taskId, DeviceTaskStatus.DISPATCHED.name)
+        return requireNotNull(deviceTaskMapper.findByTaskId(taskId))
+    }
+
+    companion object {
+        const val ACTION_SHELL = "shell"
+        const val DEFAULT_TIMEOUT_SECONDS = 60
+    }
+}

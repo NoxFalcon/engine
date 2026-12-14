@@ -3,12 +3,14 @@ package com.mewrix.noxfalcon.engine.device
 import com.mewrix.noxfalcon.engine.AppContextConfiguration
 import com.mewrix.noxfalcon.engine.session.SessionManager
 import com.mewrix.noxfalcon.protocol.talon.v1.TalonFrame
+import com.mewrix.noxfalcon.protocol.talon.v1.executeShellResult
 import com.mewrix.noxfalcon.protocol.talon.v1.heartbeat
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -61,6 +63,12 @@ class TalonWebSocketTest {
     @Autowired
     lateinit var objectMapper: ObjectMapper
 
+    @Autowired
+    lateinit var deviceTaskDispatcher: DeviceTaskDispatcher
+
+    @Autowired
+    lateinit var deviceTaskMapper: DeviceTaskMapper
+
     private val client = HttpClient.newHttpClient()
 
     @Test
@@ -104,6 +112,7 @@ class TalonWebSocketTest {
         val signatureB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(signature)
 
         val ackFuture = CompletableFuture<ByteArray>()
+        val shellRequestFuture = CompletableFuture<ByteArray>()
         val binaryBuffer = ByteArrayOutputStream()
         val ws =
             client
@@ -123,7 +132,13 @@ class TalonWebSocketTest {
                             data.get(bytes)
                             binaryBuffer.writeBytes(bytes)
                             if (last) {
-                                ackFuture.complete(binaryBuffer.toByteArray())
+                                val frameBytes = binaryBuffer.toByteArray()
+                                binaryBuffer.reset()
+                                if (!ackFuture.isDone) {
+                                    ackFuture.complete(frameBytes)
+                                } else {
+                                    shellRequestFuture.complete(frameBytes)
+                                }
                             }
                             return super.onBinary(webSocket, data, last)
                         }
@@ -185,6 +200,45 @@ class TalonWebSocketTest {
         assertEquals("0.1.0", detailData["agentVersion"].asString())
         assertTrue(detailData["lastSeenAt"].asLong() > 0)
 
+        // 下发 Shell 执行任务并验证 talon 回传结果落库
+        val dispatched = deviceTaskDispatcher.dispatchShell(publicKey, "echo hello", timeoutSeconds = 30)
+        assertEquals(DeviceTaskStatus.DISPATCHED.name, dispatched.status)
+
+        val dispatchedFrame = TalonFrame.parseFrom(shellRequestFuture.get(3, TimeUnit.SECONDS))
+        assertTrue(dispatchedFrame.hasExecuteShellRequest())
+        assertEquals(dispatched.taskId, dispatchedFrame.executeShellRequest.taskId)
+        assertEquals("echo hello", dispatchedFrame.executeShellRequest.script)
+        assertEquals(30, dispatchedFrame.executeShellRequest.timeoutSeconds)
+
+        val resultFrame =
+            talonFrame {
+                protocolVersion = 1
+                id = dispatched.taskId
+                this.timestamp = Instant.now().epochSecond
+                executeShellResult =
+                    executeShellResult {
+                        taskId = dispatched.taskId
+                        exitCode = 0
+                        stdout = "hello\n"
+                        stderr = ""
+                        error = ""
+                        finishedAt = Instant.now().epochSecond
+                    }
+            }
+        ws.sendBinary(ByteBuffer.wrap(resultFrame.toByteArray()), true).join()
+
+        val taskDeadline = System.currentTimeMillis() + 2000
+        while (deviceTaskMapper.findByTaskId(dispatched.taskId)?.status == DeviceTaskStatus.DISPATCHED.name &&
+            System.currentTimeMillis() < taskDeadline
+        ) {
+            Thread.sleep(20)
+        }
+        val completed = deviceTaskMapper.findByTaskId(dispatched.taskId)
+        assertNotNull(completed)
+        assertEquals(DeviceTaskStatus.SUCCEEDED.name, completed?.status)
+        assertEquals(0, completed?.exitCode)
+        assertEquals("hello\n", completed?.stdout)
+
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
         // 等待服务端异步处理关闭帧并清理活跃连接表
         val closeDeadline = System.currentTimeMillis() + 2000
@@ -192,6 +246,11 @@ class TalonWebSocketTest {
             Thread.sleep(20)
         }
         assertFalse(talonWebSocketHandler.isOnline(publicKey))
+
+        // 设备离线后下发应直接拒绝
+        assertThrows(IllegalStateException::class.java) {
+            deviceTaskDispatcher.dispatchShell(publicKey, "echo offline")
+        }
 
         // 验证删除设备时外键级联清理心跳记录
         assertTrue(deviceRegistry.deleteByPublicKey(publicKey))
