@@ -99,7 +99,9 @@
 | --- | --- | --- | --- |
 | `run_id` | `TEXT` | `PRIMARY KEY` | 运行实例唯一标识（UUID） |
 | `workflow_id` | `TEXT` | `NOT NULL` / FK `workflows(id) ON DELETE CASCADE` | 所属工作流 ID（删除工作流时级联清理） |
-| `status` | `TEXT` | `NOT NULL` | 运行状态（`RUNNING` / `SUCCEEDED` / `FAILED`） |
+| `run_number` | `INTEGER` | — | 工作流内递增运行序号（`1, 2, ...`） |
+| `run_name` | `TEXT` | — | 单次运行名称（未指定时默认 `#<run_number>`） |
+| `status` | `TEXT` | `NOT NULL` | 运行状态（`RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED`） |
 | `error` | `TEXT` | — | 失败摘要信息 |
 | `started_at` | `INTEGER` | `NOT NULL` | 开始时间（Unix 秒） |
 | `finished_at` | `INTEGER` | — | 完成时间（Unix 秒） |
