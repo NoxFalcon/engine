@@ -284,6 +284,7 @@ data class WorkflowDetailResponse(
  * @property error 失败原因（可选）
  * @property startedAt 开始时间（Unix 秒）
  * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
+ * @property triggerType 触发器类型（可选）
  */
 @Schema(description = "工作流运行摘要")
 data class WorkflowRunSummaryResponse(
@@ -299,6 +300,8 @@ data class WorkflowRunSummaryResponse(
     val startedAt: Long,
     @field:Schema(description = "结束时间（Unix 秒级时间戳）", nullable = true)
     val finishedAt: Long?,
+    @field:Schema(description = "触发器类型", nullable = true)
+    val triggerType: String? = null,
 )
 
 /**
@@ -311,6 +314,7 @@ data class WorkflowRunSummaryResponse(
  * @property error 失败原因（可选）
  * @property startedAt 开始时间（Unix 秒）
  * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
+ * @property triggerType 触发器类型（可选）
  */
 @Schema(description = "全局工作流运行摘要")
 data class GlobalWorkflowRunSummaryResponse(
@@ -328,6 +332,8 @@ data class GlobalWorkflowRunSummaryResponse(
     val startedAt: Long,
     @field:Schema(description = "结束时间（Unix 秒级时间戳）", nullable = true)
     val finishedAt: Long?,
+    @field:Schema(description = "触发器类型", nullable = true)
+    val triggerType: String? = null,
 )
 
 /**
@@ -373,6 +379,7 @@ data class WorkflowNodeRunResponse(
  * @property error 失败原因（可选）
  * @property startedAt 开始时间（Unix 秒）
  * @property finishedAt 结束时间（Unix 秒，可选）
+ * @property triggerType 触发器类型（可选）
  * @property nodes 各节点运行状态列表
  */
 @Schema(description = "工作流运行详情")
@@ -389,6 +396,8 @@ data class WorkflowRunDetailResponse(
     val startedAt: Long,
     @field:Schema(description = "结束时间（Unix 秒级时间戳）", nullable = true)
     val finishedAt: Long?,
+    @field:Schema(description = "触发器类型", nullable = true)
+    val triggerType: String? = null,
     @field:Schema(description = "各节点运行状态列表")
     val nodes: List<WorkflowNodeRunResponse>,
 )
@@ -570,6 +579,7 @@ class WorkflowController(
                     error = it.error,
                     startedAt = it.startedAt,
                     finishedAt = it.finishedAt,
+                    triggerType = it.triggerType,
                 )
             },
         )
@@ -832,6 +842,7 @@ class WorkflowController(
                     error = it.error,
                     startedAt = it.startedAt,
                     finishedAt = it.finishedAt,
+                    triggerType = it.triggerType,
                 )
             },
         )
@@ -1040,6 +1051,12 @@ class WorkflowController(
                 ?.let { wf -> objectMapper.readValue(wf.nodesJson, NODE_LIST_TYPE) }
                 ?.associate { it.id to it.label.trim().takeIf { lbl -> lbl.isNotEmpty() } }
                 .orEmpty()
+        val triggerType =
+            detail.run.triggerType
+                ?: detail.nodeRuns
+                    .firstOrNull {
+                        it.nodeType.startsWith("trigger.") && it.status == WorkflowNodeStatus.SUCCEEDED.name
+                    }?.nodeType
         return WorkflowRunDetailResponse(
             runId = detail.run.runId,
             workflowId = detail.run.workflowId,
@@ -1047,6 +1064,7 @@ class WorkflowController(
             error = detail.run.error,
             startedAt = detail.run.startedAt,
             finishedAt = detail.run.finishedAt,
+            triggerType = triggerType,
             nodes =
                 detail.nodeRuns.map { nodeRun ->
                     val output = nodeRun.outputJson?.let { objectMapper.readValue(it, OUTPUT_MAP_TYPE) }

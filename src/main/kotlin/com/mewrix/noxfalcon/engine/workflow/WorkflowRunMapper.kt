@@ -36,6 +36,7 @@ enum class WorkflowNodeStatus {
  * @property error 失败原因（可选）
  * @property startedAt 开始时间（Unix 秒）
  * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
+ * @property triggerType 触发本次运行的触发器类型（可选）
  */
 data class WorkflowRunRecord(
     val runId: String,
@@ -44,6 +45,7 @@ data class WorkflowRunRecord(
     val error: String?,
     val startedAt: Long,
     val finishedAt: Long?,
+    val triggerType: String? = null,
 )
 
 /**
@@ -56,6 +58,7 @@ data class WorkflowRunRecord(
  * @property error 失败原因（可选）
  * @property startedAt 开始时间（Unix 秒）
  * @property finishedAt 结束时间（Unix 秒，未结束时为 `null`）
+ * @property triggerType 触发本次运行的触发器类型（可选）
  */
 data class WorkflowGlobalRunRecord(
     val runId: String,
@@ -65,6 +68,7 @@ data class WorkflowGlobalRunRecord(
     val error: String?,
     val startedAt: Long,
     val finishedAt: Long?,
+    val triggerType: String? = null,
 )
 
 /**
@@ -125,9 +129,12 @@ interface WorkflowRunMapper {
      */
     @Select(
         """
-        SELECT run_id, workflow_id, status, error, started_at, finished_at
-        FROM workflow_runs
-        WHERE run_id = #{runId}
+        SELECT r.run_id, r.workflow_id, r.status, r.error, r.started_at, r.finished_at,
+               (SELECT nr.node_type FROM workflow_node_runs nr
+                WHERE nr.run_id = r.run_id AND nr.node_type LIKE 'trigger.%' AND nr.status = 'SUCCEEDED'
+                LIMIT 1) AS trigger_type
+        FROM workflow_runs r
+        WHERE r.run_id = #{runId}
         """,
     )
     fun findRunById(
@@ -141,7 +148,10 @@ interface WorkflowRunMapper {
      */
     @Select(
         """
-        SELECT r.run_id, r.workflow_id, r.status, r.error, r.started_at, r.finished_at
+        SELECT r.run_id, r.workflow_id, r.status, r.error, r.started_at, r.finished_at,
+               (SELECT nr.node_type FROM workflow_node_runs nr
+                WHERE nr.run_id = r.run_id AND nr.node_type LIKE 'trigger.%' AND nr.status = 'SUCCEEDED'
+                LIMIT 1) AS trigger_type
         FROM workflow_runs r
         INNER JOIN (
             SELECT workflow_id, MAX(rowid) AS max_rowid
@@ -161,13 +171,16 @@ interface WorkflowRunMapper {
     @Select(
         """
         <script>
-        SELECT run_id, workflow_id, status, error, started_at, finished_at
-        FROM workflow_runs
-        WHERE workflow_id = #{workflowId}
+        SELECT r.run_id, r.workflow_id, r.status, r.error, r.started_at, r.finished_at,
+               (SELECT nr.node_type FROM workflow_node_runs nr
+                WHERE nr.run_id = r.run_id AND nr.node_type LIKE 'trigger.%' AND nr.status = 'SUCCEEDED'
+                LIMIT 1) AS trigger_type
+        FROM workflow_runs r
+        WHERE r.workflow_id = #{workflowId}
         <if test="status != null">
-            AND status = #{status}
+            AND r.status = #{status}
         </if>
-        ORDER BY started_at DESC, rowid DESC
+        ORDER BY r.started_at DESC, r.rowid DESC
         LIMIT #{limit}
         </script>
         """,
@@ -189,7 +202,10 @@ interface WorkflowRunMapper {
     @Select(
         """
         <script>
-        SELECT r.run_id, r.workflow_id, w.name AS workflow_name, r.status, r.error, r.started_at, r.finished_at
+        SELECT r.run_id, r.workflow_id, w.name AS workflow_name, r.status, r.error, r.started_at, r.finished_at,
+               (SELECT nr.node_type FROM workflow_node_runs nr
+                WHERE nr.run_id = r.run_id AND nr.node_type LIKE 'trigger.%' AND nr.status = 'SUCCEEDED'
+                LIMIT 1) AS trigger_type
         FROM workflow_runs r
         INNER JOIN workflows w ON r.workflow_id = w.id
         <where>
