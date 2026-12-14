@@ -66,6 +66,8 @@ data class DeviceSummaryResponse(
     val id: String,
     @field:Schema(description = "设备显示名称")
     val name: String,
+    @field:Schema(description = "设备当前是否在线")
+    val online: Boolean,
 )
 
 /**
@@ -73,7 +75,12 @@ data class DeviceSummaryResponse(
  *
  * @property id 设备唯一标识（规范化后的 Base64URL 无填充 Ed25519 公钥）
  * @property name 设备显示名称
+ * @property online 设备当前是否在线
  * @property registeredAt 注册时间（Unix 秒）
+ * @property os 操作系统名称（未上报时为 `null`）
+ * @property arch CPU 架构（未上报时为 `null`）
+ * @property agentVersion `talon` 版本号（未上报时为 `null`）
+ * @property lastSeenAt 最近一次心跳时间（Unix 秒，未上报时为 `null`）
  */
 @Schema(description = "已注册设备详情")
 data class DeviceDetailResponse(
@@ -81,8 +88,18 @@ data class DeviceDetailResponse(
     val id: String,
     @field:Schema(description = "设备显示名称")
     val name: String,
+    @field:Schema(description = "设备当前是否在线")
+    val online: Boolean,
     @field:Schema(description = "注册时间（Unix 秒级时间戳）", example = "1797166558")
     val registeredAt: Long,
+    @field:Schema(description = "操作系统名称", example = "linux", nullable = true)
+    val os: String?,
+    @field:Schema(description = "CPU 架构", example = "amd64", nullable = true)
+    val arch: String?,
+    @field:Schema(description = "talon 版本号", example = "0.1.0", nullable = true)
+    val agentVersion: String?,
+    @field:Schema(description = "最近一次心跳时间（Unix 秒级时间戳）", nullable = true)
+    val lastSeenAt: Long?,
 )
 
 /**
@@ -94,6 +111,8 @@ data class DeviceDetailResponse(
 class DeviceController(
     private val enrollmentTokenManager: EnrollmentTokenManager,
     private val deviceRegistry: DeviceRegistry,
+    private val deviceHeartbeatMapper: DeviceHeartbeatMapper,
+    private val talonWebSocketHandler: TalonWebSocketHandler,
     private val responseFactory: ApiResponseFactory,
 ) {
     /**
@@ -113,6 +132,7 @@ class DeviceController(
                 DeviceSummaryResponse(
                     id = it.publicKey,
                     name = it.name,
+                    online = talonWebSocketHandler.isOnline(it.publicKey),
                 )
             },
         )
@@ -140,11 +160,17 @@ class DeviceController(
             deviceRegistry.findByPublicKey(normalizedKey)
                 ?: return responseFactory.error(DeviceErrorCode.DEVICE_NOT_FOUND)
 
+        val heartbeat = deviceHeartbeatMapper.findByPublicKey(device.publicKey)
         return responseFactory.ok(
             DeviceDetailResponse(
                 id = device.publicKey,
                 name = device.name,
+                online = talonWebSocketHandler.isOnline(device.publicKey),
                 registeredAt = device.registeredAt,
+                os = heartbeat?.os,
+                arch = heartbeat?.arch,
+                agentVersion = heartbeat?.agentVersion,
+                lastSeenAt = heartbeat?.lastSeenAt,
             ),
         )
     }

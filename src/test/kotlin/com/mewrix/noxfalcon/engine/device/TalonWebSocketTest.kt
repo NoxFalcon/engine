@@ -1,6 +1,7 @@
 package com.mewrix.noxfalcon.engine.device
 
 import com.mewrix.noxfalcon.engine.AppContextConfiguration
+import com.mewrix.noxfalcon.engine.session.SessionManager
 import com.mewrix.noxfalcon.protocol.talon.v1.TalonFrame
 import com.mewrix.noxfalcon.protocol.talon.v1.heartbeat
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
@@ -17,9 +18,12 @@ import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.test.annotation.DirtiesContext
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import tools.jackson.databind.ObjectMapper
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
 import java.net.http.WebSocket
 import java.net.http.WebSocketHandshakeException
 import java.nio.ByteBuffer
@@ -50,6 +54,12 @@ class TalonWebSocketTest {
 
     @Autowired
     lateinit var deviceHeartbeatMapper: DeviceHeartbeatMapper
+
+    @Autowired
+    lateinit var sessionManager: SessionManager
+
+    @Autowired
+    lateinit var objectMapper: ObjectMapper
 
     private val client = HttpClient.newHttpClient()
 
@@ -155,6 +165,25 @@ class TalonWebSocketTest {
         assertEquals("amd64", recorded?.arch)
         assertEquals("0.1.0", recorded?.agentVersion)
         assertTrue((recorded?.lastSeenAt ?: 0L) > 0)
+
+        // 验证管理员查询设备详情时返回 online=true 与心跳运行信息
+        val adminToken = sessionManager.createSession().token
+        val detailRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(URI.create("http://localhost:$port/api/v1/devices/$publicKey"))
+                    .header("Authorization", "Bearer $adminToken")
+                    .GET()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, detailRes.statusCode())
+        val detailData = objectMapper.readTree(detailRes.body())["data"]
+        assertEquals(true, detailData["online"].asBoolean())
+        assertEquals("linux", detailData["os"].asString())
+        assertEquals("amd64", detailData["arch"].asString())
+        assertEquals("0.1.0", detailData["agentVersion"].asString())
+        assertTrue(detailData["lastSeenAt"].asLong() > 0)
 
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
         // 等待服务端异步处理关闭帧并清理活跃连接表

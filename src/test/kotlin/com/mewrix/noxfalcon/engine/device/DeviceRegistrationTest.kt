@@ -200,6 +200,7 @@ class DeviceRegistrationTest {
         assertEquals(1, listJson["data"].size())
         assertEquals(spkiPublicKey, listJson["data"][0]["id"].asString())
         assertEquals("workstation-1", listJson["data"][0]["name"].asString())
+        assertEquals(false, listJson["data"][0]["online"].asBoolean())
         assertTrue(listJson["data"][0]["publicKey"] == null)
         assertTrue(listJson["data"][0]["registeredAt"] == null)
         assertTrue(listJson["data"][0]["encPublicKey"] == null)
@@ -219,7 +220,10 @@ class DeviceRegistrationTest {
         val detailJson = objectMapper.readTree(detailRes.body())
         assertEquals(spkiPublicKey, detailJson["data"]["id"].asString())
         assertEquals("workstation-1", detailJson["data"]["name"].asString())
+        assertEquals(false, detailJson["data"]["online"].asBoolean())
         assertTrue(detailJson["data"]["registeredAt"].asLong() > 0)
+        assertTrue(detailJson["data"]["os"].isNull)
+        assertTrue(detailJson["data"]["lastSeenAt"].isNull)
         assertTrue(detailJson["data"]["updatedAt"] == null)
 
         val missingDetailRes =
