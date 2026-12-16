@@ -1,0 +1,172 @@
+package com.mewrix.noxfalcon.engine.pipeline
+
+import com.mewrix.noxfalcon.engine.AppContextConfiguration
+import com.mewrix.noxfalcon.engine.account.AdminAccountInitializer
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.http.MediaType
+import org.springframework.test.annotation.DirtiesContext
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import tools.jackson.databind.ObjectMapper
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.Files
+import java.nio.file.Path
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class PipelineControllerTest {
+    @LocalServerPort
+    var port: Int = 0
+
+    @Autowired
+    lateinit var objectMapper: ObjectMapper
+
+    private val client = HttpClient.newHttpClient()
+
+    @Test
+    fun `supports pipeline CRUD lifecycle`() {
+        val token = loginAsAdmin()
+        val baseUri = "http://localhost:$port/api/v1/pipelines"
+
+        // 创建
+        val createRes =
+            sendJson(
+                method = "POST",
+                uri = URI.create(baseUri),
+                token = token,
+                body =
+                    mapOf(
+                        "name" to "deploy-api",
+                        "description" to "Deploy service",
+                        "script" to "pipeline {}",
+                    ),
+            )
+        assertEquals(201, createRes.statusCode())
+        val createdData = objectMapper.readTree(createRes.body())["data"]
+        val id = createdData["id"].asString()
+        assertNotNull(id)
+        assertEquals("deploy-api", createdData["name"].asString())
+
+        // 列表查询
+        val listRes = sendGet(URI.create(baseUri), token)
+        assertEquals(200, listRes.statusCode())
+        val listData = objectMapper.readTree(listRes.body())["data"]
+        assertEquals(1, listData.size())
+        assertEquals(id, listData[0]["id"].asString())
+
+        // 详情查询
+        val detailRes = sendGet(URI.create("$baseUri/$id"), token)
+        assertEquals(200, detailRes.statusCode())
+        assertEquals("pipeline {}", objectMapper.readTree(detailRes.body())["data"]["script"].asString())
+
+        // 更新
+        val updateRes =
+            sendJson(
+                method = "PUT",
+                uri = URI.create("$baseUri/$id"),
+                token = token,
+                body =
+                    mapOf(
+                        "name" to "deploy-api-v2",
+                        "description" to "Updated",
+                        "script" to "pipeline { triggers { manual() } }",
+                    ),
+            )
+        assertEquals(200, updateRes.statusCode())
+        assertEquals("deploy-api-v2", objectMapper.readTree(updateRes.body())["data"]["name"].asString())
+
+        // 删除后查询返回 404
+        val deleteRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(URI.create("$baseUri/$id"))
+                    .header("Authorization", "Bearer $token")
+                    .DELETE()
+                    .build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(200, deleteRes.statusCode())
+        assertEquals(404, sendGet(URI.create("$baseUri/$id"), token).statusCode())
+    }
+
+    @Test
+    fun `rejects blank name or script`() {
+        val token = loginAsAdmin()
+        val res =
+            sendJson(
+                method = "POST",
+                uri = URI.create("http://localhost:$port/api/v1/pipelines"),
+                token = token,
+                body = mapOf("name" to "  ", "script" to "pipeline {}"),
+            )
+        assertEquals(400, res.statusCode())
+    }
+
+    private fun loginAsAdmin(): String {
+        val secretFile =
+            tempHome
+                .resolve(AdminAccountInitializer.SECRETS_DIR)
+                .resolve(AdminAccountInitializer.ADMIN_SECRET_FILE)
+        val password = Files.readString(secretFile).trim()
+        val res =
+            sendJson(
+                method = "POST",
+                uri = URI.create("http://localhost:$port/api/v1/auth/login"),
+                token = null,
+                body = mapOf("username" to "admin", "password" to password),
+            )
+        assertEquals(200, res.statusCode())
+        return objectMapper.readTree(res.body())["data"]["token"].asString()
+    }
+
+    private fun sendGet(
+        uri: URI,
+        token: String,
+    ): HttpResponse<String> =
+        client.send(
+            HttpRequest
+                .newBuilder(uri)
+                .header("Authorization", "Bearer $token")
+                .GET()
+                .build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+
+    private fun sendJson(
+        method: String,
+        uri: URI,
+        token: String?,
+        body: Any,
+    ): HttpResponse<String> {
+        val builder =
+            HttpRequest
+                .newBuilder(uri)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .method(method, HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
+        if (token != null) {
+            builder.header("Authorization", "Bearer $token")
+        }
+        return client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+    }
+
+    companion object {
+        @TempDir
+        @JvmStatic
+        lateinit var tempHome: Path
+
+        @DynamicPropertySource
+        @JvmStatic
+        fun registerHome(registry: DynamicPropertyRegistry) {
+            registry.add(AppContextConfiguration.HOME_ENV) { tempHome.toString() }
+        }
+    }
+}
