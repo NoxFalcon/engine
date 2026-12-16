@@ -99,6 +99,17 @@ class PipelineControllerTest {
     }
 
     @Test
+    fun `lists supported dsl completions`() {
+        val token = loginAsAdmin()
+        val res = sendGet(URI.create("http://localhost:$port/api/v1/pipelines/completions"), token)
+        assertEquals(200, res.statusCode())
+
+        val data = objectMapper.readTree(res.body())["data"]
+        val labels = (0 until data.size()).map { data[it]["label"].asString() }
+        assertEquals(listOf("pipeline", "triggers", "manual", "cron"), labels)
+    }
+
+    @Test
     fun `rejects blank name or script`() {
         val token = loginAsAdmin()
         val res =

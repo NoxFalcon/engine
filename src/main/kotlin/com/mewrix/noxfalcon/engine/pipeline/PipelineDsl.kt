@@ -18,6 +18,83 @@ import org.springframework.stereotype.Component
 import java.time.ZoneId
 
 /**
+ * 流水线 DSL 作用域分类。
+ *
+ * @property id 作用域标识
+ */
+enum class PipelineDslScope(
+    val id: String,
+) {
+    TOP_LEVEL("top_level"),
+    PIPELINE("pipeline"),
+    TRIGGERS("triggers"),
+}
+
+/**
+ * 流水线 DSL 语法元素类别。
+ *
+ * @property id 类别标识
+ */
+enum class PipelineDslKind(
+    val id: String,
+) {
+    BLOCK("block"),
+    TRIGGER("trigger"),
+}
+
+/**
+ * 流水线 DSL 关键字唯一事实来源，同时驱动 AST 解析与编辑器语法补全元信息。
+ *
+ * @property keyword DSL 关键字名称
+ * @property kind 语法类别
+ * @property scope 适用作用域
+ * @property detail 简明签名提示
+ * @property docTag 国际化说明键
+ * @property insertText CodeMirror 片段插入模板
+ */
+enum class PipelineDslSymbol(
+    val keyword: String,
+    val kind: PipelineDslKind,
+    val scope: PipelineDslScope,
+    val detail: String,
+    val docTag: String,
+    val insertText: String,
+) {
+    PIPELINE(
+        keyword = "pipeline",
+        kind = PipelineDslKind.BLOCK,
+        scope = PipelineDslScope.TOP_LEVEL,
+        detail = "pipeline { ... }",
+        docTag = "pipeline.dsl.pipeline.doc",
+        insertText = $$"pipeline {\n  ${1}\n}",
+    ),
+    TRIGGERS(
+        keyword = "triggers",
+        kind = PipelineDslKind.BLOCK,
+        scope = PipelineDslScope.PIPELINE,
+        detail = "triggers { ... }",
+        docTag = "pipeline.dsl.triggers.doc",
+        insertText = $$"triggers {\n  ${1}\n}",
+    ),
+    MANUAL(
+        keyword = "manual",
+        kind = PipelineDslKind.TRIGGER,
+        scope = PipelineDslScope.TRIGGERS,
+        detail = "manual()",
+        docTag = "pipeline.dsl.manual.doc",
+        insertText = "manual()",
+    ),
+    CRON(
+        keyword = "cron",
+        kind = PipelineDslKind.TRIGGER,
+        scope = PipelineDslScope.TRIGGERS,
+        detail = "cron(expression[, timezone])",
+        docTag = "pipeline.dsl.cron.doc",
+        insertText = $$"cron('${1:0 */5 * * * *}')",
+    ),
+}
+
+/**
  * 流水线外部 DSL 解析异常。
  *
  * @property message 英文异常描述
@@ -96,7 +173,7 @@ class PipelineDsl(
                             )
                         }
                         val pipelineClosure =
-                            extractSingleClosureCall(statements.first(), PIPELINE_BLOCK_NAME)
+                            extractSingleClosureCall(statements.first(), PipelineDslSymbol.PIPELINE.keyword)
                                 ?: throw PipelineDslException(
                                     "Script must contain only a single top-level 'pipeline { ... }' block",
                                 )
@@ -134,14 +211,14 @@ class PipelineDsl(
         for (statement in bodyBlock.statements) {
             val exprStmt = statement as? ExpressionStatement ?: continue
             val call = exprStmt.expression as? MethodCallExpression ?: continue
-            if (call.methodAsString != TRIGGERS_BLOCK_NAME) {
+            if (call.methodAsString != PipelineDslSymbol.TRIGGERS.keyword) {
                 continue
             }
             if (triggers != null) {
                 throw PipelineDslException("Duplicate 'triggers' block in pipeline")
             }
             val triggersClosure =
-                extractSingleClosureCall(statement, TRIGGERS_BLOCK_NAME)
+                extractSingleClosureCall(statement, PipelineDslSymbol.TRIGGERS.keyword)
                     ?: throw PipelineDslException("'triggers' must accept a single closure block")
             triggers = parseTriggersBody(triggersClosure)
         }
@@ -171,7 +248,7 @@ class PipelineDsl(
             }
 
             when (call.methodAsString) {
-                TRIGGER_MANUAL -> {
+                PipelineDslSymbol.MANUAL.keyword -> {
                     val args = extractArgs(call)
                     if (args.isNotEmpty()) {
                         throw PipelineDslException("'manual()' does not accept arguments")
@@ -179,7 +256,7 @@ class PipelineDsl(
                     result.add(PipelineTrigger.Manual)
                 }
 
-                TRIGGER_CRON -> {
+                PipelineDslSymbol.CRON.keyword -> {
                     result.add(parseCronTrigger(call))
                 }
 
@@ -282,12 +359,5 @@ class PipelineDsl(
             constant.value as? String
                 ?: throw PipelineDslException("'$fieldName' must be a string literal")
         return value
-    }
-
-    companion object {
-        private const val PIPELINE_BLOCK_NAME = "pipeline"
-        private const val TRIGGERS_BLOCK_NAME = "triggers"
-        private const val TRIGGER_MANUAL = "manual"
-        private const val TRIGGER_CRON = "cron"
     }
 }

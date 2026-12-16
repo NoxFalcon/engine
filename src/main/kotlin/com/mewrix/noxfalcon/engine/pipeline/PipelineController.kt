@@ -1,5 +1,6 @@
 package com.mewrix.noxfalcon.engine.pipeline
 
+import com.mewrix.noxfalcon.engine.i18n.I18n
 import com.mewrix.noxfalcon.engine.web.ApiErrorCode
 import com.mewrix.noxfalcon.engine.web.ApiResponse
 import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
@@ -83,6 +84,32 @@ data class PipelineResponse(
 )
 
 /**
+ * 流水线 DSL 语法补全项描述。
+ *
+ * @property label 补全关键字名称
+ * @property kind 补全类别（`block` / `trigger`）
+ * @property scope 适用作用域（`top_level` / `pipeline` / `triggers`）
+ * @property detail 简明签名提示
+ * @property documentation 本地化说明文本
+ * @property insertText CodeMirror 片段插入模板
+ */
+@Schema(description = "流水线 DSL 语法补全项")
+data class PipelineDslCompletion(
+    @field:Schema(description = "补全关键字名称", example = "pipeline")
+    val label: String,
+    @field:Schema(description = "补全类别", example = "block")
+    val kind: String,
+    @field:Schema(description = "适用作用域", example = "top_level")
+    val scope: String,
+    @field:Schema(description = "简明签名提示", example = "pipeline { ... }")
+    val detail: String,
+    @field:Schema(description = "本地化说明文本")
+    val documentation: String,
+    @field:Schema(description = "代码片段插入模板")
+    val insertText: String,
+)
+
+/**
  * 流水线基础 CRUD REST 接口控制器（暂不执行脚本 DSL 校验）。
  */
 @Tag(name = "Pipeline", description = "流水线管理接口")
@@ -91,7 +118,33 @@ data class PipelineResponse(
 class PipelineController(
     private val pipelineMapper: PipelineMapper,
     private val responseFactory: ApiResponseFactory,
+    private val i18n: I18n,
 ) {
+    /**
+     * 查询当前已支持的流水线 DSL 语法补全元信息（用于前端编辑器自动补全）。
+     *
+     * @return DSL 语法补全项列表
+     */
+    @Operation(
+        summary = "查询流水线 DSL 语法补全",
+        description = "需要管理员 Bearer 令牌鉴权；返回当前后端已支持的 Groovy DSL 关键字与代码片段补全信息。",
+        security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
+    )
+    @GetMapping("/completions")
+    fun listDslCompletions(): ApiResponse<List<PipelineDslCompletion>> =
+        responseFactory.ok(
+            PipelineDslSymbol.entries.map { symbol ->
+                PipelineDslCompletion(
+                    label = symbol.keyword,
+                    kind = symbol.kind.id,
+                    scope = symbol.scope.id,
+                    detail = symbol.detail,
+                    documentation = i18n.getMessage(symbol.docTag),
+                    insertText = symbol.insertText,
+                )
+            },
+        )
+
     /**
      * 按最后更新时间倒序查询全部流水线列表。
      *
