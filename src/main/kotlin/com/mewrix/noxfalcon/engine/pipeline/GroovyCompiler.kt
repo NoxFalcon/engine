@@ -44,6 +44,7 @@ import org.codehaus.groovy.ast.stmt.ThrowStatement
 import org.codehaus.groovy.ast.stmt.TryCatchStatement
 import org.codehaus.groovy.ast.stmt.WhileStatement
 import org.codehaus.groovy.control.CompilerConfiguration
+import org.codehaus.groovy.control.customizers.CompilationCustomizer
 import org.codehaus.groovy.control.customizers.SecureASTCustomizer
 import org.springframework.stereotype.Component
 
@@ -66,17 +67,27 @@ class GroovyCompiler {
     private val compilerConfig: CompilerConfiguration = createCompilerConfiguration()
 
     /**
-     * 编译 Groovy 脚本文本为可执行的 [Script] 实例。
+     * 编译 Groovy 脚本文本为可执行的 [Script] 实例，并应用白名单沙箱与可选附加编译器定制器。
      *
      * @param scriptText Groovy 脚本文本
+     * @param extraCustomizer 可选附加 AST 校验定制器
      * @return 通过白名单校验并编译后的 [Script] 实例
      */
-    fun compile(scriptText: String): Script {
+    fun compile(
+        scriptText: String,
+        extraCustomizer: CompilationCustomizer? = null,
+    ): Script {
         if (scriptText.isBlank()) {
             throw GroovyCompileException("Groovy script cannot be blank")
         }
+        val effectiveConfig =
+            if (extraCustomizer == null) {
+                compilerConfig
+            } else {
+                createCompilerConfiguration(extraCustomizer)
+            }
         return try {
-            val shell = GroovyShell(javaClass.classLoader, Binding(), compilerConfig)
+            val shell = GroovyShell(javaClass.classLoader, Binding(), effectiveConfig)
             shell.parse(scriptText)
         } catch (ex: GroovyCompileException) {
             throw ex
@@ -88,9 +99,10 @@ class GroovyCompiler {
     /**
      * 构建仅放行基础语法、禁止包导入与构造器/类静态调用的白名单编译配置。
      *
+     * @param extraCustomizer 可选附加编译期定制器
      * @return 受限的 [CompilerConfiguration]
      */
-    private fun createCompilerConfiguration(): CompilerConfiguration {
+    private fun createCompilerConfiguration(extraCustomizer: CompilationCustomizer? = null): CompilerConfiguration {
         val secureCustomizer =
             SecureASTCustomizer().apply {
                 isClosuresAllowed = true
@@ -130,6 +142,9 @@ class GroovyCompiler {
 
         return CompilerConfiguration().apply {
             addCompilationCustomizers(secureCustomizer)
+            if (extraCustomizer != null) {
+                addCompilationCustomizers(extraCustomizer)
+            }
         }
     }
 
