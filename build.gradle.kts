@@ -35,7 +35,6 @@ dependencies {
     implementation("org.springframework.security:spring-security-crypto")
     implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("org.xerial:sqlite-jdbc:3.55.0.0")
-    implementation("org.apache.groovy:groovy:5.0.0")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit5")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
