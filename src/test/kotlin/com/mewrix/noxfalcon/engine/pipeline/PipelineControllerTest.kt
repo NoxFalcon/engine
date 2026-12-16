@@ -110,6 +110,46 @@ class PipelineControllerTest {
     }
 
     @Test
+    fun `rejects invalid groovy or dsl script on create and update`() {
+        val token = loginAsAdmin()
+        val baseUri = "http://localhost:$port/api/v1/pipelines"
+
+        // 创建时拒绝缺少 pipeline 块的脚本与沙箱违规脚本
+        for (badScript in listOf("def x = 1", "System.exit(1)", "pipeline { triggers { cron('bad') } }")) {
+            val res =
+                sendJson(
+                    method = "POST",
+                    uri = URI.create(baseUri),
+                    token = token,
+                    body = mapOf("name" to "invalid-pipe", "script" to badScript),
+                )
+            assertEquals(400, res.statusCode())
+            assertEquals("INVALID_PIPELINE_SCRIPT", objectMapper.readTree(res.body())["code"].asString())
+        }
+
+        // 先创建合法流水线，再验证更新时同样拦截非法脚本
+        val createRes =
+            sendJson(
+                method = "POST",
+                uri = URI.create(baseUri),
+                token = token,
+                body = mapOf("name" to "valid-pipe", "script" to "pipeline {}"),
+            )
+        assertEquals(201, createRes.statusCode())
+        val id = objectMapper.readTree(createRes.body())["data"]["id"].asString()
+
+        val updateRes =
+            sendJson(
+                method = "PUT",
+                uri = URI.create("$baseUri/$id"),
+                token = token,
+                body = mapOf("name" to "valid-pipe", "script" to "def x = 1"),
+            )
+        assertEquals(400, updateRes.statusCode())
+        assertEquals("INVALID_PIPELINE_SCRIPT", objectMapper.readTree(updateRes.body())["code"].asString())
+    }
+
+    @Test
     fun `rejects blank name or script`() {
         val token = loginAsAdmin()
         val res =

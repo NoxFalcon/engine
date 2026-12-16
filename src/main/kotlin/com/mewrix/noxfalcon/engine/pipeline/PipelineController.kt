@@ -33,6 +33,7 @@ enum class PipelineErrorCode(
     override val tag: String,
 ) : ApiErrorCode {
     INVALID_PIPELINE_REQUEST(HttpStatus.BAD_REQUEST, "pipeline.invalid_request"),
+    INVALID_PIPELINE_SCRIPT(HttpStatus.BAD_REQUEST, "pipeline.invalid_script"),
     PIPELINE_NOT_FOUND(HttpStatus.NOT_FOUND, "pipeline.not_found"),
     ;
 
@@ -110,13 +111,14 @@ data class PipelineDslCompletion(
 )
 
 /**
- * 流水线基础 CRUD REST 接口控制器（暂不执行脚本 DSL 校验）。
+ * 流水线 CRUD 与 DSL 补全接口控制器，保存时执行白名单沙箱与 AST 结构校验。
  */
 @Tag(name = "Pipeline", description = "流水线管理接口")
 @RestController
 @RequestMapping("/api/v1/pipelines")
 class PipelineController(
     private val pipelineMapper: PipelineMapper,
+    private val pipelineDsl: PipelineDsl,
     private val responseFactory: ApiResponseFactory,
     private val i18n: I18n,
 ) {
@@ -179,6 +181,7 @@ class PipelineController(
         if (name.isEmpty() || request.script.isBlank()) {
             return responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_REQUEST)
         }
+        validateScript(request.script)?.let { return it }
 
         val now = Instant.now().epochSecond
         val id = UUID.randomUUID().toString()
@@ -248,6 +251,7 @@ class PipelineController(
         if (name.isEmpty() || request.script.isBlank()) {
             return responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_REQUEST)
         }
+        validateScript(request.script)?.let { return it }
 
         val existing =
             pipelineMapper.findById(id)
@@ -294,6 +298,22 @@ class PipelineController(
         }
         return responseFactory.ok()
     }
+
+    /**
+     * 通过纯 AST 静态解析校验脚本文本语法、沙箱规则与 `pipeline { ... }` 结构。
+     *
+     * @param scriptText Groovy 脚本文本
+     * @return 校验失败时返回 400 错误响应，校验通过返回 `null`
+     */
+    private fun validateScript(scriptText: String): ApiResponse<PipelineResponse>? =
+        try {
+            pipelineDsl.parse(scriptText)
+            null
+        } catch (ex: GroovyCompileException) {
+            responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_SCRIPT, ex.message ?: "compile failed")
+        } catch (ex: PipelineDslException) {
+            responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_SCRIPT, ex.message ?: "invalid dsl")
+        }
 
     private fun PipelineRecord.toResponse(): PipelineResponse =
         PipelineResponse(
