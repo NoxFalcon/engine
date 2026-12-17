@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v2026.12.17-2241] - 2026-12-17
+
+### Fixed
+
+- 移除 `PipelineSandboxRuntime` 与 `PipelineScheduler` 的默认 30 秒沙盒总超时限制，避免长耗时步骤被误杀。
+- 为 `TalonWebSocketHandler` 增加 90 秒无心跳僵尸会话定时清理（`evictStaleSessions`），避免半开连接长期显示在线。
+
+### Changed
+
+- 将 `build.gradle.kts` 版本号同步为 `2026.12.17-2241`。
+
 ## [v2026.12.17] - 2026-12-17
 
 ### Added
@@ -36,4 +47,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - 更新 [README.md](README.md) 并新增流水线模块文档 [docs/modules/pipeline.md](docs/modules/pipeline.md)。
 
+[v2026.12.17-2241]: https://github.com/NoxFalcon/engine/compare/v2026.12.17...v2026.12.17-2241
 [v2026.12.17]: https://github.com/NoxFalcon/engine/commits/v2026.12.17
