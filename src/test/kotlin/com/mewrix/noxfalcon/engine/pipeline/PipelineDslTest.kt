@@ -1,6 +1,7 @@
 package com.mewrix.noxfalcon.engine.pipeline
 
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
@@ -23,13 +24,39 @@ class PipelineDslTest {
     }
 
     @Test
-    fun `rejects non-pipeline and extra top-level statements`() {
+    fun `parses agent block with node name`() {
+        val definition =
+            pipelineDsl.parse(
+                """
+                pipeline {
+                    agent {
+                        name 'wsl'
+                    }
+                }
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            PipelineDefinition(agent = PipelineAgent.Named(name = "wsl")),
+            definition,
+        )
+    }
+
+    @Test
+    fun `rejects invalid agent and extra top-level statements`() {
         val invalidScripts =
             listOf(
                 "def x = 1",
                 "pipeline {}\npipeline {}",
                 "while (true) {}\npipeline {}",
                 "pipeline('not-a-closure')",
+                "pipeline { agent('wsl') }",
+                "pipeline { agent {} }",
+                "pipeline { agent { name('') } }",
+                "pipeline { agent { name(123) } }",
+                "pipeline { agent { name 'a'; name 'b' } }",
+                "pipeline { agent { label 'a' } }",
+                "pipeline { agent { name 'a' }; agent { name 'b' } }",
             )
 
         for (script in invalidScripts) {

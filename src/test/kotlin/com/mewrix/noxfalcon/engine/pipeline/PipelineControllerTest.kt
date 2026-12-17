@@ -106,7 +106,7 @@ class PipelineControllerTest {
 
         val data = objectMapper.readTree(res.body())["data"]
         val labels = (0 until data.size()).map { data[it]["label"].asString() }
-        assertEquals(listOf("pipeline"), labels)
+        assertEquals(listOf("pipeline", "agent", "name"), labels)
     }
 
     @Test
@@ -114,8 +114,8 @@ class PipelineControllerTest {
         val token = loginAsAdmin()
         val baseUri = "http://localhost:$port/api/v1/pipelines"
 
-        // 创建时拒绝缺少 pipeline 块的脚本与沙箱违规脚本
-        for (badScript in listOf("def x = 1", "System.exit(1)")) {
+        // 创建时拒绝缺少 pipeline 块的脚本、非法 agent 配置与沙箱违规脚本
+        for (badScript in listOf("def x = 1", "System.exit(1)", "pipeline { agent {} }")) {
             val res =
                 sendJson(
                     method = "POST",
