@@ -78,7 +78,7 @@ class PipelineControllerTest {
                     mapOf(
                         "name" to "deploy-api-v2",
                         "description" to "Updated",
-                        "script" to "pipeline { /* updated */ }",
+                        "script" to "pipeline { agent { name 'wsl' } }",
                     ),
             )
         assertEquals(200, updateRes.statusCode())
@@ -115,7 +115,12 @@ class PipelineControllerTest {
         val baseUri = "http://localhost:$port/api/v1/pipelines"
 
         // 创建时拒绝缺少 pipeline 块的脚本、非法 agent 配置与沙箱违规脚本
-        for (badScript in listOf("def x = 1", "System.exit(1)", "pipeline { agent {} }")) {
+        for (badScript in listOf(
+            "def x = 1",
+            "System.exit(1)",
+            "pipeline { agent {} }",
+            "pipeline { agent { name '' } }",
+        )) {
             val res =
                 sendJson(
                     method = "POST",
@@ -126,6 +131,32 @@ class PipelineControllerTest {
             assertEquals(400, res.statusCode())
             assertEquals("INVALID_PIPELINE_SCRIPT", objectMapper.readTree(res.body())["code"].asString())
         }
+
+        // 验证 DSL 校验错误支持中文国际化返回
+        val zhRes =
+            client.send(
+                HttpRequest
+                    .newBuilder(URI.create(baseUri))
+                    .header("Authorization", "Bearer $token")
+                    .header("Accept-Language", "zh-CN")
+                    .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                    .POST(
+                        HttpRequest.BodyPublishers.ofString(
+                            objectMapper.writeValueAsString(
+                                mapOf(
+                                    "name" to "i18n-pipe",
+                                    "script" to "pipeline { agent {} }",
+                                ),
+                            ),
+                        ),
+                    ).build(),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+        assertEquals(400, zhRes.statusCode())
+        assertEquals(
+            "流水线脚本语法或 DSL 校验失败: 'agent' 块必须声明 'name'",
+            objectMapper.readTree(zhRes.body())["message"].asString(),
+        )
 
         // 先创建合法流水线，再验证更新时同样拦截非法脚本
         val createRes =

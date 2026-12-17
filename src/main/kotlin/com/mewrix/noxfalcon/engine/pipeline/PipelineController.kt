@@ -1,6 +1,8 @@
 package com.mewrix.noxfalcon.engine.pipeline
 
 import com.mewrix.noxfalcon.engine.i18n.I18n
+import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDslException
+import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDslSymbol
 import com.mewrix.noxfalcon.engine.web.ApiErrorCode
 import com.mewrix.noxfalcon.engine.web.ApiResponse
 import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
@@ -300,19 +302,25 @@ class PipelineController(
     }
 
     /**
-     * 通过纯 AST 静态解析校验脚本文本语法、沙箱规则与 `pipeline { ... }` 结构。
+     * 通过 GroovyRuntime 沙箱与保存期 DSL 委派校验脚本文本语法、结构并提取配置。
      *
      * @param scriptText Groovy 脚本文本
      * @return 校验失败时返回 400 错误响应，校验通过返回 `null`
      */
     private fun validateScript(scriptText: String): ApiResponse<PipelineResponse>? =
         try {
-            pipelineDsl.parse(scriptText)
+            pipelineDsl.validateForSave(scriptText)
             null
         } catch (ex: GroovyCompileException) {
             responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_SCRIPT, ex.message ?: "compile failed")
         } catch (ex: PipelineDslException) {
-            responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_SCRIPT, ex.message ?: "invalid dsl")
+            val detail =
+                if (ex.messageTag != null) {
+                    i18n.getMessage(ex.messageTag, *ex.messageArgs.toTypedArray())
+                } else {
+                    ex.message ?: "invalid dsl"
+                }
+            responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_SCRIPT, detail)
         }
 
     private fun PipelineRecord.toResponse(): PipelineResponse =
