@@ -12,6 +12,8 @@ enum class PipelineDslScope(
     PIPELINE("pipeline"),
     AGENT("agent"),
     TRIGGERS("triggers"),
+    TASKS("tasks"),
+    TASK("task"),
 }
 
 /**
@@ -100,6 +102,22 @@ enum class PipelineDslSymbol(
         docTag = "pipeline.dsl.triggers.manual.doc",
         insertText = "manual()",
     ),
+    TASKS(
+        keyword = "tasks",
+        kind = PipelineDslKind.BLOCK,
+        scope = PipelineDslScope.PIPELINE,
+        detail = "tasks { ... }",
+        docTag = "pipeline.dsl.tasks.doc",
+        insertText = $$"tasks {\n  task('${1:build}') {\n    \n  }\n}",
+    ),
+    TASK(
+        keyword = "task",
+        kind = PipelineDslKind.BLOCK,
+        scope = PipelineDslScope.TASKS,
+        detail = "task(name) { ... }",
+        docTag = "pipeline.dsl.task.doc",
+        insertText = $$"task('${1:build}') {\n  \n}",
+    ),
 }
 
 /**
@@ -120,14 +138,16 @@ class PipelineDslException(
 /**
  * 从 Groovy `pipeline { ... }` 脚本解析得到的流水线配置定义。
  *
- * @property name 脚本中声明的流水线名称（未声明时为 `null`）
+ * @property name 脚本中声明的流水线名称
  * @property description 脚本中声明的流水线描述（未声明时为 `null`）
  * @property agent 执行节点选择器（未声明时为 `null`）
  * @property triggers 已声明的触发器列表
+ * @property tasks 已声明的任务列表
  */
 data class PipelineDefinition(
     val name: String = "",
     val description: String? = null,
     val agent: PipelineAgent? = null,
     val triggers: List<PipelineTrigger> = emptyList(),
+    val tasks: List<PipelineTask> = emptyList(),
 )

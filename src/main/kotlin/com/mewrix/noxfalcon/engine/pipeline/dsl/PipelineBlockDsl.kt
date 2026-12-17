@@ -71,6 +71,7 @@ class PipelineDslContext {
         private var description: String? = null
         private var agent: PipelineAgent? = null
         private var triggers: List<PipelineTrigger>? = null
+        private var tasks: List<PipelineTask>? = null
 
         /**
          * 声明流水线名称，保存时覆盖基础配置并锁定不可修改。
@@ -144,6 +145,22 @@ class PipelineDslContext {
         }
 
         /**
+         * 校验并提取 `tasks { ... }` 块配置，拦截重复声明。
+         *
+         * @param body `tasks { ... }` 闭包
+         */
+        @Suppress("unused")
+        fun tasks(body: Closure<*>) {
+            if (tasks != null) {
+                throw PipelineDslException(
+                    message = "Duplicate 'tasks' block in pipeline",
+                    messageTag = "pipeline.dsl.error.tasks_duplicate",
+                )
+            }
+            tasks = TasksDsl.check(body)
+        }
+
+        /**
          * 组装当前采集到的流水线定义，要求必须声明 `name`。
          *
          * @return [PipelineDefinition]
@@ -159,6 +176,7 @@ class PipelineDslContext {
                 description = description,
                 agent = agent,
                 triggers = triggers.orEmpty(),
+                tasks = tasks.orEmpty(),
             )
         }
     }

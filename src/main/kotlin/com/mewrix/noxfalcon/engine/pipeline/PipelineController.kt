@@ -90,7 +90,7 @@ data class PipelineResponse(
  *
  * @property label 补全关键字名称
  * @property kind 补全类别（`block` / `directive`）
- * @property scope 适用作用域（`top_level` / `pipeline` / `agent` / `triggers`）
+ * @property scope 适用作用域（`top_level` / `pipeline` / `agent` / `triggers` / `tasks` / `task`）
  * @property detail 简明签名提示
  * @property documentation 本地化说明文本
  * @property insertText CodeMirror 片段插入模板

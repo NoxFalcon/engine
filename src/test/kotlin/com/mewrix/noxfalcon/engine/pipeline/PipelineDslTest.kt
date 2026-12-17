@@ -3,6 +3,7 @@ package com.mewrix.noxfalcon.engine.pipeline
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineAgent
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDefinition
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDslException
+import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineTask
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineTrigger
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -32,6 +33,10 @@ class PipelineDslTest {
                     triggers {
                         manual()
                     }
+                    tasks {
+                        task('build') {}
+                        task('deploy') {}
+                    }
                 }
                 """.trimIndent(),
             )
@@ -42,6 +47,7 @@ class PipelineDslTest {
                 description = "Declared in DSL",
                 agent = PipelineAgent.Named(name = "wsl"),
                 triggers = listOf(PipelineTrigger.Manual),
+                tasks = listOf(PipelineTask(name = "build"), PipelineTask(name = "deploy")),
             ),
             definition,
         )
@@ -69,6 +75,11 @@ class PipelineDslTest {
                 "pipeline { name 'a'; triggers {} }",
                 "pipeline { name 'a'; triggers { manual(); manual() } }",
                 "pipeline { name 'a'; triggers { manual() }; triggers { manual() } }",
+                "pipeline { name 'a'; tasks {} }",
+                "pipeline { name 'a'; tasks { task('') {} } }",
+                "pipeline { name 'a'; tasks { task('build') {}; task('build') {} } }",
+                "pipeline { name 'a'; tasks { task('build') { unknown() } } }",
+                "pipeline { name 'a'; tasks { task('a') {} }; tasks { task('b') {} } }",
                 "pipeline { while (true) {} }",
             )
 
