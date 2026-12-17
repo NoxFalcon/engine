@@ -1,6 +1,8 @@
 package com.mewrix.noxfalcon.engine.device
 
 import com.mewrix.noxfalcon.engine.AppContextConfiguration
+import com.mewrix.noxfalcon.engine.pipeline.PipelineRunStatus
+import com.mewrix.noxfalcon.engine.pipeline.PipelineScheduler
 import com.mewrix.noxfalcon.engine.session.SessionManager
 import com.mewrix.noxfalcon.protocol.talon.v1.TalonFrame
 import com.mewrix.noxfalcon.protocol.talon.v1.executeShellResult
@@ -33,6 +35,7 @@ import java.nio.ByteBuffer
 import java.nio.file.Path
 import java.security.KeyPairGenerator
 import java.security.Signature
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
@@ -60,6 +63,9 @@ class TalonWebSocketTest {
 
     @Autowired
     lateinit var deviceWorkspaceManager: DeviceWorkspaceManager
+
+    @Autowired
+    lateinit var pipelineScheduler: PipelineScheduler
 
     @Autowired
     lateinit var sessionManager: SessionManager
@@ -118,6 +124,7 @@ class TalonWebSocketTest {
         val ackFuture = CompletableFuture<ByteArray>()
         val shellRequestFuture = CompletableFuture<ByteArray>()
         val prepareRequestFuture = CompletableFuture<ByteArray>()
+        val scheduledPrepareFuture = CompletableFuture<ByteArray>()
         val binaryBuffer = ByteArrayOutputStream()
         val ws =
             client
@@ -143,8 +150,10 @@ class TalonWebSocketTest {
                                     ackFuture.complete(frameBytes)
                                 } else if (!shellRequestFuture.isDone) {
                                     shellRequestFuture.complete(frameBytes)
-                                } else {
+                                } else if (!prepareRequestFuture.isDone) {
                                     prepareRequestFuture.complete(frameBytes)
+                                } else {
+                                    scheduledPrepareFuture.complete(frameBytes)
                                 }
                             }
                             return super.onBinary(webSocket, data, last)
@@ -284,6 +293,46 @@ class TalonWebSocketTest {
             }
         ws.sendBinary(ByteBuffer.wrap(prepareReply.toByteArray()), true).join()
         assertEquals("/var/lib/talon/workspaces/pipe-e2e-1", prepareFuture.get(3, TimeUnit.SECONDS))
+
+        // 验证调度器匹配在线 agent ('ws-node-1') 并下发 PrepareWorkspaceRequest
+        val scheduledHandle =
+            pipelineScheduler.enqueue(
+                pipelineId = "pipe-sched-1",
+                script = "pipeline { name 'sched'; agent { name 'ws-node-1' } }",
+            )
+        val schedFrame = TalonFrame.parseFrom(scheduledPrepareFuture.get(3, TimeUnit.SECONDS))
+        assertTrue(schedFrame.hasPrepareWorkspaceRequest())
+        assertEquals("pipe-sched-1", schedFrame.prepareWorkspaceRequest.pipelineId)
+
+        val schedReply =
+            talonFrame {
+                protocolVersion = 1
+                id = schedFrame.id
+                this.timestamp = Instant.now().epochSecond
+                prepareWorkspaceResult =
+                    prepareWorkspaceResult {
+                        requestId = schedFrame.prepareWorkspaceRequest.requestId
+                        workspacePath = "/var/lib/talon/workspaces/pipe-sched-1"
+                        error = ""
+                    }
+            }
+        ws.sendBinary(ByteBuffer.wrap(schedReply.toByteArray()), true).join()
+        val schedSnapshot = scheduledHandle.completion.get(3, TimeUnit.SECONDS)
+        assertEquals(PipelineRunStatus.SUCCEEDED, schedSnapshot.status)
+        assertEquals(publicKey, schedSnapshot.devicePublicKey)
+        assertEquals("/var/lib/talon/workspaces/pipe-sched-1", schedSnapshot.workspacePath)
+
+        // 验证指定不在线节点时允许入队等待，并在超过排队超时后取消为 CANCELLED
+        val waitingHandle =
+            pipelineScheduler.enqueue(
+                pipelineId = "pipe-missing",
+                script = "pipeline { name 'missing'; agent { name 'missing-node' } }",
+                queueTimeout = Duration.ofMillis(200),
+            )
+        assertEquals(PipelineRunStatus.QUEUED, pipelineScheduler.getRun(waitingHandle.runId)?.status)
+        val timedOutSnapshot = waitingHandle.completion.get(3, TimeUnit.SECONDS)
+        assertEquals(PipelineRunStatus.CANCELLED, timedOutSnapshot.status)
+        assertTrue(timedOutSnapshot.errorMessage?.contains("missing-node") == true)
 
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
         // 等待服务端异步处理关闭帧并清理活跃连接表
