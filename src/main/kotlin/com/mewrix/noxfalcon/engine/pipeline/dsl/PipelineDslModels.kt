@@ -126,7 +126,7 @@ class PipelineDslException(
  * @property triggers 已声明的触发器列表
  */
 data class PipelineDefinition(
-    val name: String? = null,
+    val name: String = "",
     val description: String? = null,
     val agent: PipelineAgent? = null,
     val triggers: List<PipelineTrigger> = emptyList(),

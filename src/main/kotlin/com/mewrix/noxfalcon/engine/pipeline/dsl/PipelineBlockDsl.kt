@@ -144,16 +144,22 @@ class PipelineDslContext {
         }
 
         /**
-         * 组装当前采集到的流水线定义。
+         * 组装当前采集到的流水线定义，要求必须声明 `name`。
          *
          * @return [PipelineDefinition]
          */
-        fun toDefinition(): PipelineDefinition =
-            PipelineDefinition(
-                name = name,
+        fun toDefinition(): PipelineDefinition {
+            val resolvedName =
+                name ?: throw PipelineDslException(
+                    message = "'pipeline' block must declare 'name'",
+                    messageTag = "pipeline.dsl.error.pipeline_name_required",
+                )
+            return PipelineDefinition(
+                name = resolvedName,
                 description = description,
                 agent = agent,
                 triggers = triggers.orEmpty(),
             )
+        }
     }
 }

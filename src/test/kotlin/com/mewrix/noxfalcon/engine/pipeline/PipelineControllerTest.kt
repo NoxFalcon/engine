@@ -37,24 +37,21 @@ class PipelineControllerTest {
         val token = loginAsAdmin()
         val baseUri = "http://localhost:$port/api/v1/pipelines"
 
+        val createScript = "pipeline { name 'deploy-api'; description 'Deploy service' }"
         // 创建
         val createRes =
             sendJson(
                 method = "POST",
                 uri = URI.create(baseUri),
                 token = token,
-                body =
-                    mapOf(
-                        "name" to "deploy-api",
-                        "description" to "Deploy service",
-                        "script" to "pipeline {}",
-                    ),
+                body = mapOf("script" to createScript),
             )
         assertEquals(201, createRes.statusCode())
         val createdData = objectMapper.readTree(createRes.body())["data"]
         val id = createdData["id"].asString()
         assertNotNull(id)
         assertEquals("deploy-api", createdData["name"].asString())
+        assertEquals("Deploy service", createdData["description"].asString())
 
         // 列表查询
         val listRes = sendGet(URI.create(baseUri), token)
@@ -66,9 +63,9 @@ class PipelineControllerTest {
         // 详情查询
         val detailRes = sendGet(URI.create("$baseUri/$id"), token)
         assertEquals(200, detailRes.statusCode())
-        assertEquals("pipeline {}", objectMapper.readTree(detailRes.body())["data"]["script"].asString())
+        assertEquals(createScript, objectMapper.readTree(detailRes.body())["data"]["script"].asString())
 
-        // 更新（脚本声明 name 与 description 时覆盖入参并锁定）
+        // 更新
         val updateRes =
             sendJson(
                 method = "PUT",
@@ -76,8 +73,6 @@ class PipelineControllerTest {
                 token = token,
                 body =
                     mapOf(
-                        "name" to "deploy-api-v2",
-                        "description" to "Form description",
                         "script" to
                             """
                             pipeline {
@@ -97,8 +92,6 @@ class PipelineControllerTest {
         val updatedData = objectMapper.readTree(updateRes.body())["data"]
         assertEquals("dsl-override-name", updatedData["name"].asString())
         assertEquals("DSL description", updatedData["description"].asString())
-        assertEquals(true, updatedData["nameLocked"].asBoolean())
-        assertEquals(true, updatedData["descriptionLocked"].asBoolean())
         assertEquals(1, updatedData["triggers"].size())
         assertEquals("MANUAL", updatedData["triggers"][0].asString())
 
@@ -132,19 +125,20 @@ class PipelineControllerTest {
         val token = loginAsAdmin()
         val baseUri = "http://localhost:$port/api/v1/pipelines"
 
-        // 创建时拒绝缺少 pipeline 块的脚本、非法 agent 配置与沙箱违规脚本
+        // 创建时拒绝缺少 pipeline/name 的脚本、非法 agent 配置与沙箱违规脚本
         for (badScript in listOf(
             "def x = 1",
+            "pipeline {}",
             "System.exit(1)",
-            "pipeline { agent {} }",
-            "pipeline { agent { name '' } }",
+            "pipeline { name 'p'; agent {} }",
+            "pipeline { name 'p'; agent { name '' } }",
         )) {
             val res =
                 sendJson(
                     method = "POST",
                     uri = URI.create(baseUri),
                     token = token,
-                    body = mapOf("name" to "invalid-pipe", "script" to badScript),
+                    body = mapOf("script" to badScript),
                 )
             assertEquals(400, res.statusCode())
             assertEquals("INVALID_PIPELINE_SCRIPT", objectMapper.readTree(res.body())["code"].asString())
@@ -162,8 +156,7 @@ class PipelineControllerTest {
                         HttpRequest.BodyPublishers.ofString(
                             objectMapper.writeValueAsString(
                                 mapOf(
-                                    "name" to "i18n-pipe",
-                                    "script" to "pipeline { agent {} }",
+                                    "script" to "pipeline { name 'p'; agent {} }",
                                 ),
                             ),
                         ),
@@ -182,7 +175,7 @@ class PipelineControllerTest {
                 method = "POST",
                 uri = URI.create(baseUri),
                 token = token,
-                body = mapOf("name" to "valid-pipe", "script" to "pipeline {}"),
+                body = mapOf("script" to "pipeline { name 'valid-pipe' }"),
             )
         assertEquals(201, createRes.statusCode())
         val id = objectMapper.readTree(createRes.body())["data"]["id"].asString()
@@ -192,21 +185,21 @@ class PipelineControllerTest {
                 method = "PUT",
                 uri = URI.create("$baseUri/$id"),
                 token = token,
-                body = mapOf("name" to "valid-pipe", "script" to "def x = 1"),
+                body = mapOf("script" to "def x = 1"),
             )
         assertEquals(400, updateRes.statusCode())
         assertEquals("INVALID_PIPELINE_SCRIPT", objectMapper.readTree(updateRes.body())["code"].asString())
     }
 
     @Test
-    fun `rejects blank name or script`() {
+    fun `rejects blank script`() {
         val token = loginAsAdmin()
         val res =
             sendJson(
                 method = "POST",
                 uri = URI.create("http://localhost:$port/api/v1/pipelines"),
                 token = token,
-                body = mapOf("name" to "  ", "script" to "pipeline {}"),
+                body = mapOf("script" to "  "),
             )
         assertEquals(400, res.statusCode())
     }

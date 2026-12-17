@@ -48,16 +48,10 @@ enum class PipelineErrorCode(
 /**
  * 创建或更新流水线的请求载荷。
  *
- * @property name 流水线名称
- * @property description 流水线描述
- * @property script Groovy 流水线脚本文本
+ * @property script Groovy 流水线脚本文本（名称与描述由脚本内 `pipeline` 块声明）
  */
 @Schema(description = "流水线保存请求体")
 data class SavePipelineRequest(
-    @field:Schema(description = "流水线名称", example = "deploy-service", requiredMode = Schema.RequiredMode.REQUIRED)
-    val name: String = "",
-    @field:Schema(description = "流水线描述", example = "Build and deploy service")
-    val description: String = "",
     @field:Schema(description = "Groovy 流水线脚本文本", requiredMode = Schema.RequiredMode.REQUIRED)
     val script: String = "",
 )
@@ -69,8 +63,6 @@ data class SavePipelineRequest(
  * @property name 流水线名称
  * @property description 流水线描述
  * @property script Groovy 流水线脚本文本
- * @property nameLocked 名称是否由脚本声明并锁定不可在表单修改
- * @property descriptionLocked 描述是否由脚本声明并锁定不可在表单修改
  * @property triggers 从脚本解析得到的触发方式列表
  * @property createdAt 创建时间（Unix 秒）
  * @property updatedAt 最后更新时间（Unix 秒）
@@ -85,10 +77,6 @@ data class PipelineResponse(
     val description: String,
     @field:Schema(description = "Groovy 流水线脚本文本")
     val script: String,
-    @field:Schema(description = "名称是否由脚本接管并锁定")
-    val nameLocked: Boolean = false,
-    @field:Schema(description = "描述是否由脚本接管并锁定")
-    val descriptionLocked: Boolean = false,
     @field:Schema(description = "从脚本解析得到的触发方式列表")
     val triggers: List<String> = emptyList(),
     @field:Schema(description = "创建时间（Unix 秒）", example = "1797427012")
@@ -211,8 +199,6 @@ class PipelineController(
                 name = resolved.name,
                 description = resolved.description,
                 script = request.script,
-                nameLocked = resolved.nameLocked,
-                descriptionLocked = resolved.descriptionLocked,
                 triggers = resolved.triggers,
                 createdAt = now,
                 updatedAt = now,
@@ -283,8 +269,6 @@ class PipelineController(
                 name = resolved.name,
                 description = resolved.description,
                 script = request.script,
-                nameLocked = resolved.nameLocked,
-                descriptionLocked = resolved.descriptionLocked,
                 triggers = resolved.triggers,
                 createdAt = existing.createdAt,
                 updatedAt = now,
@@ -315,7 +299,7 @@ class PipelineController(
     }
 
     /**
-     * 校验脚本文本并解析保存载荷，若脚本声明了 `name` 或 `description` 则覆盖入参并标记锁定。
+     * 校验脚本文本并从脚本 `pipeline` 块解析流水线名称、描述与触发器配置。
      *
      * @param request 流水线保存请求体
      * @return 解析结果与错误响应二元组
@@ -345,16 +329,9 @@ class PipelineController(
                 return null to responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_SCRIPT, detail)
             }
 
-        val effectiveName = definition.name ?: request.name.trim()
-        if (effectiveName.isEmpty()) {
-            return null to responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_REQUEST)
-        }
-        val effectiveDescription = definition.description ?: request.description.trim()
         return ResolvedSavePayload(
-            name = effectiveName,
-            description = effectiveDescription,
-            nameLocked = definition.name != null,
-            descriptionLocked = definition.description != null,
+            name = definition.name,
+            description = definition.description.orEmpty(),
             triggers = definition.triggers.map { it.toTriggerId() },
         ) to null
     }
@@ -366,8 +343,6 @@ class PipelineController(
             name = name,
             description = description,
             script = script,
-            nameLocked = definition?.name != null,
-            descriptionLocked = definition?.description != null,
             triggers = definition?.triggers?.map { it.toTriggerId() }.orEmpty(),
             createdAt = createdAt,
             updatedAt = updatedAt,
@@ -382,8 +357,6 @@ class PipelineController(
     private data class ResolvedSavePayload(
         val name: String,
         val description: String,
-        val nameLocked: Boolean,
-        val descriptionLocked: Boolean,
         val triggers: List<String>,
     )
 }
