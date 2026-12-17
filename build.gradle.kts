@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.mewrix"
-version = "2026.12.17-2241"
+version = "2026.12.17"
 description = "engine"
 
 java {
