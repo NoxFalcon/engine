@@ -13,6 +13,7 @@ import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.ApplicationListener
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import org.springframework.web.socket.BinaryMessage
 import org.springframework.web.socket.CloseStatus
@@ -75,6 +76,7 @@ class TalonWebSocketHandler(
 ) : AbstractWebSocketHandler() {
     private val log = LoggerFactory.getLogger(javaClass)
     private val activeSessions = ConcurrentHashMap<String, WebSocketSession>()
+    private val lastSeenNanos = ConcurrentHashMap<String, Long>()
 
     /**
      * 握手成功后绑定设备公钥与会话，并在重连时替换旧连接。
@@ -90,9 +92,13 @@ class TalonWebSocketHandler(
         }
 
         session.attributes[ATTR_DEVICE_KEY] = publicKey
+        lastSeenNanos[session.id] = System.nanoTime()
         val previous = activeSessions.put(publicKey, session)
-        if (previous != null && previous.id != session.id && previous.isOpen) {
-            runCatching { previous.close(CloseStatus.GOING_AWAY) }
+        if (previous != null && previous.id != session.id) {
+            lastSeenNanos.remove(previous.id)
+            if (previous.isOpen) {
+                runCatching { previous.close(CloseStatus.GOING_AWAY) }
+            }
         }
         log.info("Talon WebSocket connected: device={}", publicKey)
     }
@@ -108,6 +114,7 @@ class TalonWebSocketHandler(
         message: BinaryMessage,
     ) {
         val publicKey = session.attributes[ATTR_DEVICE_KEY] as? String ?: return
+        lastSeenNanos[session.id] = System.nanoTime()
         val frame =
             try {
                 TalonFrame.parseFrom(message.payload)
@@ -305,6 +312,7 @@ class TalonWebSocketHandler(
         session: WebSocketSession,
         status: CloseStatus,
     ) {
+        lastSeenNanos.remove(session.id)
         val publicKey = session.attributes[ATTR_DEVICE_KEY] as? String ?: return
         if (activeSessions.remove(publicKey, session)) {
             log.info("Talon WebSocket disconnected: device={}, code={}", publicKey, status.code)
@@ -321,6 +329,7 @@ class TalonWebSocketHandler(
         session: WebSocketSession,
         exception: Throwable,
     ) {
+        lastSeenNanos.remove(session.id)
         val publicKey = session.attributes[ATTR_DEVICE_KEY] as? String
         log.warn("Talon WebSocket transport error: device={}", publicKey, exception)
         if (publicKey != null) {
@@ -348,10 +357,48 @@ class TalonWebSocketHandler(
     fun getSession(normalizedPublicKey: String): WebSocketSession? =
         activeSessions[normalizedPublicKey]?.takeIf { it.isOpen }
 
+    /**
+     * 定时巡检并清理超过心跳超时阈值的僵尸 WebSocket 会话，避免半开连接长期显示在线。
+     */
+    @Scheduled(fixedDelay = STALE_SESSION_SWEEP_INTERVAL_MS)
+    fun evictStaleSessionsScheduled() {
+        evictStaleSessions()
+    }
+
+    /**
+     * 扫描并驱逐超过 [maxIdleNanos] 未收到任何消息的僵尸会话。
+     *
+     * @param nowNanos 当前单调时钟纳秒值
+     * @param maxIdleNanos 最大允许空闲纳秒数
+     * @return 本次清理的会话数量
+     */
+    fun evictStaleSessions(
+        nowNanos: Long = System.nanoTime(),
+        maxIdleNanos: Long = MAX_IDLE_NANOS,
+    ): Int {
+        var evicted = 0
+        for ((publicKey, session) in activeSessions.entries) {
+            val lastSeen = lastSeenNanos[session.id] ?: nowNanos
+            if (nowNanos - lastSeen >= maxIdleNanos) {
+                if (activeSessions.remove(publicKey, session)) {
+                    evicted++
+                    lastSeenNanos.remove(session.id)
+                    log.warn("Evicted stale Talon WebSocket session: device={}", publicKey)
+                    if (session.isOpen) {
+                        runCatching { session.close(CloseStatus.SESSION_NOT_RELIABLE) }
+                    }
+                }
+            }
+        }
+        return evicted
+    }
+
     companion object {
         const val WS_PATH = "/api/v1/talon/ws"
         const val SUPPORTED_PROTOCOL_VERSION = 1
         private const val ATTR_DEVICE_KEY = "talon.device.publicKey"
+        private const val STALE_SESSION_SWEEP_INTERVAL_MS = 30_000L
+        private const val MAX_IDLE_NANOS = 90_000_000_000L
     }
 }
 
