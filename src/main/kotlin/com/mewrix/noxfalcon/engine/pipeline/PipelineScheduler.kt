@@ -157,14 +157,14 @@ class PipelineScheduler(
      *
      * @param pipelineId 流水线唯一标识
      * @param script Groovy 流水线脚本文本
-     * @param timeout 单次执行超时时间
+     * @param timeout 可选沙盒执行超时时间（默认 `null` 不限时，仅受各步骤自身 `timeout` 约束）
      * @param queueTimeout 等待离线节点上线的最大排队时间
      * @return 运行句柄 [PipelineRunHandle]
      */
     fun enqueue(
         pipelineId: String,
         script: String,
-        timeout: Duration = PipelineSandboxRuntime.DEFAULT_TIMEOUT,
+        timeout: Duration? = null,
         queueTimeout: Duration = DEFAULT_QUEUE_TIMEOUT,
     ): PipelineRunHandle {
         val definition = pipelineDsl.validateForSave(script)
@@ -475,8 +475,11 @@ class PipelineScheduler(
             val preparationFuture: CompletableFuture<PreparedExecution> =
                 if (targetDevice != null && deviceWorkspaceManager != null) {
                     deviceWorkspaceManager
-                        .prepareWorkspace(targetDevice.publicKey, item.pipelineId, item.timeout)
-                        .thenApply { workspacePath ->
+                        .prepareWorkspace(
+                            targetDevice.publicKey,
+                            item.pipelineId,
+                            item.timeout ?: PipelineSandboxRuntime.DEFAULT_TIMEOUT,
+                        ).thenApply { workspacePath ->
                             PreparedExecution(
                                 devicePublicKey = targetDevice.publicKey,
                                 workspacePath = workspacePath,
@@ -787,7 +790,7 @@ class PipelineScheduler(
         val pipelineId: String,
         val script: String,
         val agentName: String?,
-        val timeout: Duration,
+        val timeout: Duration?,
         val queueDeadlineNanos: Long,
         val completion: CompletableFuture<PipelineRunSnapshot>,
     )

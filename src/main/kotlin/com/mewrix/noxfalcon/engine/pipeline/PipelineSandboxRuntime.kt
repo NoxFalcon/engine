@@ -41,36 +41,41 @@ class PipelineSandboxRuntime(
     private val runtime: GroovyRuntime,
 ) {
     /**
-     * 同步在沙盒中执行 Groovy 脚本并等待结果（受超时保护）。
+     * 同步在沙盒中执行 Groovy 脚本并等待结果；传入 [timeout] 时受超时保护，默认不限制总时长。
      *
      * @param scriptText Groovy 脚本文本
      * @param binding 注入脚本上下文的绑定对象
-     * @param timeout 最大允许执行时间
+     * @param timeout 可选最大允许执行时间（默认 `null` 不限时）
      * @return 结构化执行结果 [SandboxExecutionResult]
      */
     fun execute(
         scriptText: String,
         binding: Binding = Binding(),
-        timeout: Duration = DEFAULT_TIMEOUT,
+        timeout: Duration? = null,
     ): SandboxExecutionResult = executeAsync(scriptText, binding, timeout).get()
 
     /**
-     * 异步在虚拟线程沙盒中执行 Groovy 脚本，并在超时后自动中断任务。
+     * 异步在虚拟线程沙盒中执行 Groovy 脚本；传入 [timeout] 时在超时后自动中断任务，默认不限制总时长。
      *
      * @param scriptText Groovy 脚本文本
      * @param binding 注入脚本上下文的绑定对象
-     * @param timeout 最大允许执行时间
+     * @param timeout 可选最大允许执行时间（默认 `null` 不限时）
      * @return 承载 [SandboxExecutionResult] 的 [CompletableFuture]
      */
     fun executeAsync(
         scriptText: String,
         binding: Binding = Binding(),
-        timeout: Duration = DEFAULT_TIMEOUT,
+        timeout: Duration? = null,
     ): CompletableFuture<SandboxExecutionResult> {
         val startedNanos = System.nanoTime()
         val taskFuture = runtime.submit(scriptText, binding)
-        return taskFuture
-            .orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS)
+        val boundedFuture =
+            if (timeout != null) {
+                taskFuture.orTimeout(timeout.toMillis(), TimeUnit.MILLISECONDS)
+            } else {
+                taskFuture
+            }
+        return boundedFuture
             .handle { value, ex ->
                 val durationMs = ((System.nanoTime() - startedNanos) / 1_000_000L).coerceAtLeast(0L)
                 if (ex == null) {
@@ -85,7 +90,7 @@ class PipelineSandboxRuntime(
                         taskFuture.cancel(true)
                         SandboxExecutionResult(
                             status = SandboxExecutionStatus.TIMED_OUT,
-                            errorMessage = "Sandbox execution timed out after ${timeout.toMillis()}ms",
+                            errorMessage = "Sandbox execution timed out after ${timeout?.toMillis()}ms",
                             durationMs = durationMs,
                         )
                     } else {
