@@ -337,6 +337,31 @@ class TalonWebSocketTest {
         assertEquals("echo hi", schedShellFrame.executeShellRequest.script)
         assertEquals("/var/lib/talon/workspaces/pipe-sched-1", schedShellFrame.executeShellRequest.workingDir)
 
+        // 验证执行中发送增量日志块时，listTaskRuns 可立即读取实时输出
+        val chunkFrame =
+            talonFrame {
+                protocolVersion = 1
+                id = "chunk-1"
+                this.timestamp = Instant.now().epochSecond
+                executeShellOutputChunk =
+                    com.mewrix.noxfalcon.protocol.talon.v1.executeShellOutputChunk {
+                        taskId = schedShellFrame.executeShellRequest.taskId
+                        stream = com.mewrix.noxfalcon.protocol.talon.v1.ShellOutputStream.SHELL_OUTPUT_STREAM_STDOUT
+                        data = "streaming-"
+                        seq = 1
+                    }
+            }
+        ws.sendBinary(ByteBuffer.wrap(chunkFrame.toByteArray()), true).join()
+        val liveDeadline = System.currentTimeMillis() + 2000
+        while (System.currentTimeMillis() < liveDeadline) {
+            val liveTasks = pipelineScheduler.listTaskRuns(scheduledHandle.runId)
+            if (liveTasks.firstOrNull()?.stdout == "streaming-") {
+                break
+            }
+            Thread.sleep(20)
+        }
+        assertEquals("streaming-", pipelineScheduler.listTaskRuns(scheduledHandle.runId).firstOrNull()?.stdout)
+
         val schedShellReply =
             talonFrame {
                 protocolVersion = 1

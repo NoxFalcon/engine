@@ -2,6 +2,7 @@ package com.mewrix.noxfalcon.engine.pipeline
 
 import com.mewrix.noxfalcon.engine.device.DeviceRegistry
 import com.mewrix.noxfalcon.engine.device.DeviceTaskDispatcher
+import com.mewrix.noxfalcon.engine.device.DeviceTaskOutputChunkEvent
 import com.mewrix.noxfalcon.engine.device.DeviceTaskStatus
 import com.mewrix.noxfalcon.engine.device.DeviceWorkspaceManager
 import com.mewrix.noxfalcon.engine.device.RegisteredDevice
@@ -140,6 +141,7 @@ class PipelineScheduler(
     private val pendingQueue = ArrayList<QueuedRun>()
     private val runs = ConcurrentHashMap<String, PipelineRunSnapshot>()
     private val activeRuns = ConcurrentHashMap<String, ActiveRunContext>()
+    private val taskIdToActiveContext = ConcurrentHashMap<String, ActiveRunContext>()
     private val sequenceOrder = ConcurrentHashMap<String, Long>()
     private val nextSequence =
         java.util.concurrent.atomic
@@ -289,13 +291,41 @@ class PipelineScheduler(
                 .sortedByDescending { sequenceOrder[it.runId] ?: 0L }
 
     /**
-     * 查询指定运行下的任务步骤执行记录列表。
+     * 查询指定运行下的任务步骤执行记录列表（运行中的步骤自动叠加内存实时输出流）。
      *
      * @param runId 运行唯一标识
      * @return 任务步骤记录列表
      */
-    fun listTaskRuns(runId: String): List<PipelineTaskRunRecord> =
-        pipelineRunMapper?.listTaskRunsByRunId(runId) ?: emptyList()
+    fun listTaskRuns(runId: String): List<PipelineTaskRunRecord> {
+        val records = pipelineRunMapper?.listTaskRunsByRunId(runId) ?: return emptyList()
+        val active = activeRuns[runId] ?: return records
+        val activeTaskRunId = active.currentTaskRunId.get() ?: return records
+        val liveStdout = active.stdoutSnapshot()
+        val liveStderr = active.stderrSnapshot()
+        if (liveStdout == null && liveStderr == null) {
+            return records
+        }
+        return records.map { record ->
+            if (record.id == activeTaskRunId && record.status == PipelineRunStatus.RUNNING.name) {
+                record.copy(
+                    stdout = liveStdout ?: record.stdout,
+                    stderr = liveStderr ?: record.stderr,
+                )
+            } else {
+                record
+            }
+        }
+    }
+
+    /**
+     * 接收设备任务实时输出块并缓存到运行中步骤的内存日志缓冲区。
+     *
+     * @param event 设备任务增量输出事件
+     */
+    @EventListener
+    fun onDeviceTaskOutputChunk(event: DeviceTaskOutputChunkEvent) {
+        taskIdToActiveContext[event.taskId]?.appendOutput(event.stream, event.data)
+    }
 
     /**
      * 应用启动后将上次停机遗留的 `QUEUED` / `RUNNING` 运行记录标记为 `FAILED`。
@@ -541,6 +571,8 @@ class PipelineScheduler(
                     startedAt = startedAt,
                 )
                 try {
+                    activeContext.resetOutput()
+                    activeContext.currentTaskRunId.set(taskRunId)
                     val deviceKey =
                         prepared.devicePublicKey
                             ?: throw PipelineDslException(
@@ -558,12 +590,14 @@ class PipelineScheduler(
                                 workingDir = prepared.workspacePath,
                                 onDispatched = { dispatched ->
                                     activeContext.currentDeviceTaskId.set(dispatched.taskId)
+                                    taskIdToActiveContext[dispatched.taskId] = activeContext
                                     if (activeContext.cancelled.get()) {
                                         dispatcher.cancelTask(dispatched.taskId)
                                     }
                                 },
                             ).get()
-                    activeContext.currentDeviceTaskId.set(null)
+                    activeContext.currentDeviceTaskId.getAndSet(null)?.let { taskIdToActiveContext.remove(it) }
+                    activeContext.currentTaskRunId.set(null)
                     if (completed.status == DeviceTaskStatus.CANCELLED.name || activeContext.cancelled.get()) {
                         pipelineRunMapper?.completeTaskRun(
                             id = taskRunId,
@@ -598,7 +632,8 @@ class PipelineScheduler(
                         throw IllegalStateException("Task '$taskName' failed: $detail")
                     }
                 } catch (ex: Throwable) {
-                    activeContext.currentDeviceTaskId.set(null)
+                    activeContext.currentDeviceTaskId.getAndSet(null)?.let { taskIdToActiveContext.remove(it) }
+                    activeContext.currentTaskRunId.set(null)
                     val cause = unwrap(ex)
                     if (cause !is CancellationException &&
                         (
@@ -669,11 +704,39 @@ class PipelineScheduler(
         return current
     }
 
-    private data class ActiveRunContext(
-        val cancelled: AtomicBoolean = AtomicBoolean(false),
-        val currentDeviceTaskId: AtomicReference<String?> = AtomicReference(null),
+    private class ActiveRunContext(
         val completionFuture: CompletableFuture<PipelineRunSnapshot>,
-    )
+    ) {
+        val cancelled = AtomicBoolean(false)
+        val currentDeviceTaskId = AtomicReference<String?>(null)
+        val currentTaskRunId = AtomicReference<String?>(null)
+        private val stdoutBuffer = StringBuilder()
+        private val stderrBuffer = StringBuilder()
+
+        fun resetOutput() {
+            synchronized(stdoutBuffer) { stdoutBuffer.setLength(0) }
+            synchronized(stderrBuffer) { stderrBuffer.setLength(0) }
+        }
+
+        fun appendOutput(
+            stream: String,
+            data: String,
+        ) {
+            val target = if (stream == "stderr") stderrBuffer else stdoutBuffer
+            synchronized(target) {
+                if (target.length < MAX_LIVE_LOG_CHARS) {
+                    val remaining = MAX_LIVE_LOG_CHARS - target.length
+                    target.append(if (data.length <= remaining) data else data.substring(0, remaining))
+                }
+            }
+        }
+
+        fun stdoutSnapshot(): String? =
+            synchronized(stdoutBuffer) { if (stdoutBuffer.isEmpty()) null else stdoutBuffer.toString() }
+
+        fun stderrSnapshot(): String? =
+            synchronized(stderrBuffer) { if (stderrBuffer.isEmpty()) null else stderrBuffer.toString() }
+    }
 
     private data class PreparedExecution(
         val devicePublicKey: String? = null,
@@ -694,6 +757,7 @@ class PipelineScheduler(
         private val logger = LoggerFactory.getLogger(PipelineScheduler::class.java)
         const val DEFAULT_MAX_CONCURRENT_RUNS = 4
         private const val MAINTAIN_INTERVAL_MS = 100L
+        private const val MAX_LIVE_LOG_CHARS = 512 * 1024
         val DEFAULT_QUEUE_TIMEOUT: Duration = Duration.ofMinutes(5)
     }
 }
