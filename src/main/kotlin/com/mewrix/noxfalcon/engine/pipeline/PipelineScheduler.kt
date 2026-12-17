@@ -1,11 +1,15 @@
 package com.mewrix.noxfalcon.engine.pipeline
 
 import com.mewrix.noxfalcon.engine.device.DeviceRegistry
+import com.mewrix.noxfalcon.engine.device.DeviceTaskDispatcher
+import com.mewrix.noxfalcon.engine.device.DeviceTaskStatus
 import com.mewrix.noxfalcon.engine.device.DeviceWorkspaceManager
 import com.mewrix.noxfalcon.engine.device.RegisteredDevice
 import com.mewrix.noxfalcon.engine.device.TalonWebSocketHandler
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineAgent
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineBlockDsl
+import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDslException
+import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineStep
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.context.SmartLifecycle
 import org.springframework.stereotype.Component
@@ -82,6 +86,7 @@ class PipelineScheduler(
     private val deviceRegistry: DeviceRegistry? = null,
     private val talonWebSocketHandler: TalonWebSocketHandler? = null,
     private val deviceWorkspaceManager: DeviceWorkspaceManager? = null,
+    private val deviceTaskDispatcher: DeviceTaskDispatcher? = null,
     maxConcurrentRuns: Int = DEFAULT_MAX_CONCURRENT_RUNS,
 ) : SmartLifecycle {
     @Autowired
@@ -91,12 +96,14 @@ class PipelineScheduler(
         deviceRegistry: DeviceRegistry,
         talonWebSocketHandler: TalonWebSocketHandler,
         deviceWorkspaceManager: DeviceWorkspaceManager,
+        deviceTaskDispatcher: DeviceTaskDispatcher,
     ) : this(
         pipelineDsl = pipelineDsl,
         sandboxRuntime = sandboxRuntime,
         deviceRegistry = deviceRegistry,
         talonWebSocketHandler = talonWebSocketHandler,
         deviceWorkspaceManager = deviceWorkspaceManager,
+        deviceTaskDispatcher = deviceTaskDispatcher,
         maxConcurrentRuns = DEFAULT_MAX_CONCURRENT_RUNS,
     )
 
@@ -110,6 +117,7 @@ class PipelineScheduler(
         deviceRegistry = null,
         talonWebSocketHandler = null,
         deviceWorkspaceManager = null,
+        deviceTaskDispatcher = null,
         maxConcurrentRuns = maxConcurrentRuns,
     )
 
@@ -355,7 +363,10 @@ class PipelineScheduler(
 
             preparationFuture
                 .thenCompose { prepared ->
-                    val context = PipelineBlockDsl.checkContext()
+                    val context =
+                        PipelineBlockDsl.runtimeContext { taskName, step ->
+                            executePipelineStep(prepared, taskName, step)
+                        }
                     sandboxRuntime
                         .executeAsync(item.script, context.binding, item.timeout)
                         .thenApply { result ->
@@ -400,6 +411,37 @@ class PipelineScheduler(
                 )
             runs[item.runId] = failedSnapshot
             item.completion.complete(failedSnapshot)
+        }
+    }
+
+    private fun executePipelineStep(
+        prepared: PreparedExecution,
+        taskName: String,
+        step: PipelineStep,
+    ) {
+        when (step) {
+            is PipelineStep.Shell -> {
+                val deviceKey =
+                    prepared.devicePublicKey
+                        ?: throw PipelineDslException(
+                            message = "Pipeline must declare 'agent' to execute 'sh' steps",
+                            messageTag = "pipeline.dsl.error.agent_required_for_sh",
+                        )
+                val dispatcher =
+                    deviceTaskDispatcher
+                        ?: throw IllegalStateException("DeviceTaskDispatcher is not available")
+                val completed =
+                    dispatcher
+                        .dispatchShellAndWait(
+                            devicePublicKey = deviceKey,
+                            script = step.script,
+                            workingDir = prepared.workspacePath,
+                        ).get()
+                if (completed.status != DeviceTaskStatus.SUCCEEDED.name || completed.exitCode != 0) {
+                    val detail = completed.error ?: completed.stderr ?: "exitCode=${completed.exitCode}"
+                    throw IllegalStateException("Task '$taskName' failed: $detail")
+                }
+            }
         }
     }
 

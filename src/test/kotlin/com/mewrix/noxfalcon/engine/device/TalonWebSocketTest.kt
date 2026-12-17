@@ -125,6 +125,7 @@ class TalonWebSocketTest {
         val shellRequestFuture = CompletableFuture<ByteArray>()
         val prepareRequestFuture = CompletableFuture<ByteArray>()
         val scheduledPrepareFuture = CompletableFuture<ByteArray>()
+        val scheduledShellFuture = CompletableFuture<ByteArray>()
         val binaryBuffer = ByteArrayOutputStream()
         val ws =
             client
@@ -152,8 +153,10 @@ class TalonWebSocketTest {
                                     shellRequestFuture.complete(frameBytes)
                                 } else if (!prepareRequestFuture.isDone) {
                                     prepareRequestFuture.complete(frameBytes)
-                                } else {
+                                } else if (!scheduledPrepareFuture.isDone) {
                                     scheduledPrepareFuture.complete(frameBytes)
+                                } else {
+                                    scheduledShellFuture.complete(frameBytes)
                                 }
                             }
                             return super.onBinary(webSocket, data, last)
@@ -294,11 +297,22 @@ class TalonWebSocketTest {
         ws.sendBinary(ByteBuffer.wrap(prepareReply.toByteArray()), true).join()
         assertEquals("/var/lib/talon/workspaces/pipe-e2e-1", prepareFuture.get(3, TimeUnit.SECONDS))
 
-        // 验证调度器匹配在线 agent ('ws-node-1') 并下发 PrepareWorkspaceRequest
+        // 验证调度器匹配在线 agent ('ws-node-1')，预分配工作目录后下发 tasks 内的 sh 命令
         val scheduledHandle =
             pipelineScheduler.enqueue(
                 pipelineId = "pipe-sched-1",
-                script = "pipeline { name 'sched'; agent { name 'ws-node-1' } }",
+                script =
+                    """
+                    pipeline {
+                        name 'sched'
+                        agent { name 'ws-node-1' }
+                        tasks {
+                            task('build') {
+                                sh 'echo hi'
+                            }
+                        }
+                    }
+                    """.trimIndent(),
             )
         val schedFrame = TalonFrame.parseFrom(scheduledPrepareFuture.get(3, TimeUnit.SECONDS))
         assertTrue(schedFrame.hasPrepareWorkspaceRequest())
@@ -317,6 +331,29 @@ class TalonWebSocketTest {
                     }
             }
         ws.sendBinary(ByteBuffer.wrap(schedReply.toByteArray()), true).join()
+
+        val schedShellFrame = TalonFrame.parseFrom(scheduledShellFuture.get(3, TimeUnit.SECONDS))
+        assertTrue(schedShellFrame.hasExecuteShellRequest())
+        assertEquals("echo hi", schedShellFrame.executeShellRequest.script)
+        assertEquals("/var/lib/talon/workspaces/pipe-sched-1", schedShellFrame.executeShellRequest.workingDir)
+
+        val schedShellReply =
+            talonFrame {
+                protocolVersion = 1
+                id = schedShellFrame.id
+                this.timestamp = Instant.now().epochSecond
+                executeShellResult =
+                    executeShellResult {
+                        taskId = schedShellFrame.executeShellRequest.taskId
+                        exitCode = 0
+                        stdout = "hi\n"
+                        stderr = ""
+                        error = ""
+                        finishedAt = Instant.now().epochSecond
+                    }
+            }
+        ws.sendBinary(ByteBuffer.wrap(schedShellReply.toByteArray()), true).join()
+
         val schedSnapshot = scheduledHandle.completion.get(3, TimeUnit.SECONDS)
         assertEquals(PipelineRunStatus.SUCCEEDED, schedSnapshot.status)
         assertEquals(publicKey, schedSnapshot.devicePublicKey)

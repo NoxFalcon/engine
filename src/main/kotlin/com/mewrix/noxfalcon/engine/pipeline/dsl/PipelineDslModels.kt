@@ -118,6 +118,14 @@ enum class PipelineDslSymbol(
         docTag = "pipeline.dsl.task.doc",
         insertText = $$"task('${1:build}') {\n  \n}",
     ),
+    TASK_SH(
+        keyword = "sh",
+        kind = PipelineDslKind.DIRECTIVE,
+        scope = PipelineDslScope.TASK,
+        detail = "sh(script)",
+        docTag = "pipeline.dsl.task.sh.doc",
+        insertText = $$"sh '${1:echo hello}'",
+    ),
 }
 
 /**

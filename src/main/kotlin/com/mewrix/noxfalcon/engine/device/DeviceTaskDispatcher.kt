@@ -11,6 +11,9 @@ import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * 设备原子任务下发器，供上层编排引擎向在线 `talon` 设备下发执行指令并记录任务状态。
@@ -23,6 +26,7 @@ class DeviceTaskDispatcher(
     private val eventPublisher: ApplicationEventPublisher,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
+    private val pendingCompletions = ConcurrentHashMap<String, CompletableFuture<DeviceTaskRecord>>()
 
     /**
      * 服务启动就绪时收敛遗留的未完成设备任务，避免因异常退出导致任务永久悬挂。
@@ -92,12 +96,14 @@ class DeviceTaskDispatcher(
      * @param devicePublicKey 目标设备公钥
      * @param script Shell 脚本内容（非空）
      * @param timeoutSeconds 超时时间（秒，必须大于 0）
+     * @param workingDir 可选指定执行工作目录（为空时由设备使用默认工作目录）
      * @return 已下发的任务记录
      */
     fun dispatchShell(
         devicePublicKey: String,
         script: String,
         timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
+        workingDir: String? = null,
     ): DeviceTaskRecord {
         require(script.isNotBlank()) { "Shell script must not be blank" }
         require(timeoutSeconds > 0) { "Timeout seconds must be positive" }
@@ -131,6 +137,9 @@ class DeviceTaskDispatcher(
                         this.taskId = taskId
                         this.script = script
                         this.timeoutSeconds = timeoutSeconds
+                        if (!workingDir.isNullOrBlank()) {
+                            this.workingDir = workingDir
+                        }
                     }
             }
 
@@ -149,6 +158,50 @@ class DeviceTaskDispatcher(
 
         deviceTaskMapper.updateStatus(taskId, DeviceTaskStatus.DISPATCHED.name)
         return requireNotNull(deviceTaskMapper.findByTaskId(taskId))
+    }
+
+    /**
+     * 下发 Shell 脚本并异步等待设备回传终态结果。
+     *
+     * @param devicePublicKey 目标设备公钥
+     * @param script Shell 脚本内容（非空）
+     * @param timeoutSeconds 超时时间（秒，必须大于 0）
+     * @param workingDir 可选指定执行工作目录
+     * @return 承载终态 [DeviceTaskRecord] 的 [CompletableFuture]
+     */
+    fun dispatchShellAndWait(
+        devicePublicKey: String,
+        script: String,
+        timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
+        workingDir: String? = null,
+    ): CompletableFuture<DeviceTaskRecord> {
+        val future = CompletableFuture<DeviceTaskRecord>()
+        val dispatched = dispatchShell(devicePublicKey, script, timeoutSeconds, workingDir)
+        pendingCompletions[dispatched.taskId] = future
+
+        val latest = deviceTaskMapper.findByTaskId(dispatched.taskId)
+        if (latest != null &&
+            latest.status != DeviceTaskStatus.PENDING.name &&
+            latest.status != DeviceTaskStatus.DISPATCHED.name
+        ) {
+            pendingCompletions.remove(dispatched.taskId)
+            future.complete(latest)
+            return future
+        }
+
+        return future
+            .orTimeout(timeoutSeconds.toLong() + DEFAULT_TIMEOUT_GRACE_SECONDS, TimeUnit.SECONDS)
+            .whenComplete { _, _ -> pendingCompletions.remove(dispatched.taskId) }
+    }
+
+    /**
+     * 监听设备任务完成事件，唤醒对应异步等待中的任务调用方。
+     *
+     * @param event 设备任务完成领域事件
+     */
+    @EventListener
+    fun onTaskCompleted(event: DeviceTaskCompletedEvent) {
+        pendingCompletions.remove(event.task.taskId)?.complete(event.task)
     }
 
     /**

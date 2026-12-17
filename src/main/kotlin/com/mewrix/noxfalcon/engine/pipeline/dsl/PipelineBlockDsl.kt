@@ -12,13 +12,24 @@ object PipelineBlockDsl {
      *
      * @return 保存期 [PipelineDslContext]
      */
-    fun checkContext(): PipelineDslContext = PipelineDslContext()
+    fun checkContext(): PipelineDslContext = PipelineDslContext(stepExecutor = null)
+
+    /**
+     * 构建运行期 DSL 上下文，通过 [stepExecutor] 在执行期间派发 `sh` 等步骤指令。
+     *
+     * @param stepExecutor 任务步骤执行回调
+     * @return 运行期 [PipelineDslContext]
+     */
+    fun runtimeContext(stepExecutor: (taskName: String, step: PipelineStep) -> Unit): PipelineDslContext =
+        PipelineDslContext(stepExecutor = stepExecutor)
 }
 
 /**
  * 流水线 DSL 绑定上下文，承载注入到 Groovy 脚本的 [Binding] 与配置提取入口。
  */
-class PipelineDslContext {
+class PipelineDslContext(
+    private val stepExecutor: ((taskName: String, step: PipelineStep) -> Unit)? = null,
+) {
     private var pipelineScope: PipelineScope? = null
 
     val binding: Binding =
@@ -40,7 +51,7 @@ class PipelineDslContext {
                                 messageTag = "pipeline.dsl.error.pipeline_duplicate",
                             )
                         }
-                        val scope = PipelineScope()
+                        val scope = PipelineScope(stepExecutor)
                         pipelineScope = scope
                         body.delegate = scope
                         body.resolveStrategy = Closure.DELEGATE_FIRST
@@ -66,7 +77,9 @@ class PipelineDslContext {
     /**
      * `pipeline { ... }` 闭包内部委派作用域。
      */
-    private class PipelineScope {
+    private class PipelineScope(
+        private val stepExecutor: ((taskName: String, step: PipelineStep) -> Unit)?,
+    ) {
         private var name: String? = null
         private var description: String? = null
         private var agent: PipelineAgent? = null
@@ -157,7 +170,12 @@ class PipelineDslContext {
                     messageTag = "pipeline.dsl.error.tasks_duplicate",
                 )
             }
-            tasks = TasksDsl.check(body)
+            tasks =
+                if (stepExecutor != null) {
+                    TasksDsl.runtime(body, stepExecutor)
+                } else {
+                    TasksDsl.check(body)
+                }
         }
 
         /**
