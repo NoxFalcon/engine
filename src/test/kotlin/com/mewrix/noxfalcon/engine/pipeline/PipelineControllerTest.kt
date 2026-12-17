@@ -265,6 +265,30 @@ class PipelineControllerTest {
         assertEquals(0, runsData[0]["tasks"].size())
 
         assertEquals(404, sendGet(URI.create("$baseUri/runs/missing-run"), token).statusCode())
+        assertEquals(404, sendPost(URI.create("$baseUri/runs/missing-run/cancel"), token).statusCode())
+
+        // 排队中运行支持通过接口取消
+        val queuedCreate =
+            sendJson(
+                method = "POST",
+                uri = URI.create(baseUri),
+                token = token,
+                body =
+                    mapOf(
+                        "script" to
+                            "pipeline { name 'queued-cancel'; agent { name 'offline-agent' }; triggers { manual() } }",
+                    ),
+            )
+        assertEquals(201, queuedCreate.statusCode())
+        val queuedId = objectMapper.readTree(queuedCreate.body())["data"]["id"].asString()
+
+        val queuedTriggerRes = sendPost(URI.create("$baseUri/$queuedId/runs"), token)
+        assertEquals(201, queuedTriggerRes.statusCode())
+        val queuedRunId = objectMapper.readTree(queuedTriggerRes.body())["data"]["runId"].asString()
+
+        val cancelRes = sendPost(URI.create("$baseUri/runs/$queuedRunId/cancel"), token)
+        assertEquals(200, cancelRes.statusCode())
+        assertEquals("CANCELLED", objectMapper.readTree(cancelRes.body())["data"]["status"].asString())
     }
 
     private fun sendPost(

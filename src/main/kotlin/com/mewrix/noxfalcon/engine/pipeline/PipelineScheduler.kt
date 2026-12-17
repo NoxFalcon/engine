@@ -19,6 +19,7 @@ import org.springframework.stereotype.Component
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ConcurrentHashMap
@@ -27,6 +28,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -137,6 +139,7 @@ class PipelineScheduler(
     private val wakeCondition = queueLock.newCondition()
     private val pendingQueue = ArrayList<QueuedRun>()
     private val runs = ConcurrentHashMap<String, PipelineRunSnapshot>()
+    private val activeRuns = ConcurrentHashMap<String, ActiveRunContext>()
     private val sequenceOrder = ConcurrentHashMap<String, Long>()
     private val nextSequence =
         java.util.concurrent.atomic
@@ -232,6 +235,37 @@ class PipelineScheduler(
         persistTerminalRun(cancelled)
         removed.completion.complete(cancelled)
         return true
+    }
+
+    /**
+     * 取消排队中或正在执行中的流水线运行；若运行已处于终态则直接返回当前快照。
+     *
+     * @param runId 运行唯一标识
+     * @return 取消后或当前终态的运行快照；运行不存在时返回 `null`
+     */
+    fun cancelRun(runId: String): PipelineRunSnapshot? {
+        if (cancelQueued(runId)) {
+            return getRun(runId)
+        }
+        val active = activeRuns[runId]
+        if (active != null) {
+            if (active.cancelled.compareAndSet(false, true)) {
+                active.currentDeviceTaskId.get()?.let { taskId ->
+                    deviceTaskDispatcher?.cancelTask(taskId)
+                }
+            }
+            val current = runs[runId] ?: getRun(runId) ?: return null
+            val cancelled =
+                current.copy(
+                    status = PipelineRunStatus.CANCELLED,
+                    errorMessage = "Cancelled by user",
+                    finishedAt = current.finishedAt ?: Instant.now().epochSecond,
+                )
+            runs[runId] = cancelled
+            persistTerminalRun(cancelled)
+            return cancelled
+        }
+        return getRun(runId)
     }
 
     /**
@@ -390,6 +424,9 @@ class PipelineScheduler(
         }
         pipelineRunMapper?.markRunStarted(runId = item.runId, startedAt = startedAt)
 
+        val activeContext = ActiveRunContext(completionFuture = item.completion)
+        activeRuns[item.runId] = activeContext
+
         try {
             val preparationFuture: CompletableFuture<PreparedExecution> =
                 if (targetDevice != null && deviceWorkspaceManager != null) {
@@ -407,11 +444,15 @@ class PipelineScheduler(
 
             preparationFuture
                 .thenCompose { prepared ->
+                    if (activeContext.cancelled.get()) {
+                        throw CancellationException("Cancelled by user")
+                    }
                     val stepCounter = AtomicInteger(0)
                     val context =
                         PipelineBlockDsl.runtimeContext { taskName, step ->
                             executePipelineStep(
                                 runId = item.runId,
+                                activeContext = activeContext,
                                 stepIndex = stepCounter.incrementAndGet(),
                                 prepared = prepared,
                                 taskName = taskName,
@@ -437,10 +478,17 @@ class PipelineScheduler(
                             )
                         }
                 }.whenComplete { finalSnapshot, ex ->
+                    activeRuns.remove(item.runId)
                     releaseSlotAndWake()
+                    val cause = ex?.let(::unwrap)
                     val resolved =
-                        if (ex != null) {
-                            val cause = unwrap(ex)
+                        if (activeContext.cancelled.get() || cause is CancellationException) {
+                            runs[item.runId]!!.copy(
+                                status = PipelineRunStatus.CANCELLED,
+                                errorMessage = "Cancelled by user",
+                                finishedAt = runs[item.runId]?.finishedAt ?: Instant.now().epochSecond,
+                            )
+                        } else if (cause != null) {
                             runs[item.runId]!!.copy(
                                 status = PipelineRunStatus.FAILED,
                                 errorMessage = cause.message ?: cause::class.simpleName,
@@ -454,6 +502,7 @@ class PipelineScheduler(
                     item.completion.complete(resolved)
                 }
         } catch (ex: Throwable) {
+            activeRuns.remove(item.runId)
             releaseSlotAndWake()
             val failedSnapshot =
                 runs[item.runId]!!.copy(
@@ -469,11 +518,15 @@ class PipelineScheduler(
 
     private fun executePipelineStep(
         runId: String,
+        activeContext: ActiveRunContext,
         stepIndex: Int,
         prepared: PreparedExecution,
         taskName: String,
         step: PipelineStep,
     ) {
+        if (activeContext.cancelled.get()) {
+            throw CancellationException("Cancelled by user")
+        }
         when (step) {
             is PipelineStep.Shell -> {
                 val taskRunId = UUID.randomUUID().toString()
@@ -503,7 +556,27 @@ class PipelineScheduler(
                                 devicePublicKey = deviceKey,
                                 script = step.script,
                                 workingDir = prepared.workspacePath,
+                                onDispatched = { dispatched ->
+                                    activeContext.currentDeviceTaskId.set(dispatched.taskId)
+                                    if (activeContext.cancelled.get()) {
+                                        dispatcher.cancelTask(dispatched.taskId)
+                                    }
+                                },
                             ).get()
+                    activeContext.currentDeviceTaskId.set(null)
+                    if (completed.status == DeviceTaskStatus.CANCELLED.name || activeContext.cancelled.get()) {
+                        pipelineRunMapper?.completeTaskRun(
+                            id = taskRunId,
+                            deviceTaskId = completed.taskId,
+                            status = DeviceTaskStatus.CANCELLED.name,
+                            exitCode = completed.exitCode,
+                            stdout = completed.stdout,
+                            stderr = completed.stderr,
+                            errorMessage = completed.error ?: "Cancelled by user",
+                            finishedAt = completed.finishedAt ?: Instant.now().epochSecond,
+                        )
+                        throw CancellationException("Cancelled by user")
+                    }
                     val succeeded = completed.status == DeviceTaskStatus.SUCCEEDED.name && completed.exitCode == 0
                     val detail =
                         if (!succeeded) {
@@ -525,9 +598,13 @@ class PipelineScheduler(
                         throw IllegalStateException("Task '$taskName' failed: $detail")
                     }
                 } catch (ex: Throwable) {
+                    activeContext.currentDeviceTaskId.set(null)
                     val cause = unwrap(ex)
-                    if (cause !is IllegalStateException ||
-                        cause.message?.startsWith("Task '$taskName' failed:") != true
+                    if (cause !is CancellationException &&
+                        (
+                            cause !is IllegalStateException ||
+                                cause.message?.startsWith("Task '$taskName' failed:") != true
+                        )
                     ) {
                         pipelineRunMapper?.completeTaskRun(
                             id = taskRunId,
@@ -591,6 +668,12 @@ class PipelineScheduler(
         }
         return current
     }
+
+    private data class ActiveRunContext(
+        val cancelled: AtomicBoolean = AtomicBoolean(false),
+        val currentDeviceTaskId: AtomicReference<String?> = AtomicReference(null),
+        val completionFuture: CompletableFuture<PipelineRunSnapshot>,
+    )
 
     private data class PreparedExecution(
         val devicePublicKey: String? = null,

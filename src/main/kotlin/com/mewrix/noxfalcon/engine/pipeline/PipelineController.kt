@@ -461,6 +461,28 @@ class PipelineController(
     }
 
     /**
+     * 取消排队中或运行中的流水线运行。
+     *
+     * @param runId 运行唯一标识
+     * @return 取消后的运行状态详情，不存在时返回 404
+     */
+    @Operation(
+        summary = "取消流水线运行",
+        description = "需要管理员 Bearer 令牌鉴权；取消排队中或运行中的流水线任务。",
+        security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
+    )
+    @PostMapping("/runs/{runId}/cancel")
+    fun cancelPipelineRun(
+        @Parameter(description = "运行唯一标识")
+        @PathVariable runId: String,
+    ): ApiResponse<PipelineRunResponse> {
+        val cancelled =
+            pipelineScheduler.cancelRun(runId)
+                ?: return responseFactory.error(PipelineErrorCode.PIPELINE_RUN_NOT_FOUND)
+        return responseFactory.ok(cancelled.toResponse())
+    }
+
+    /**
      * 校验脚本文本并从脚本 `pipeline` 块解析流水线名称、描述与触发器配置。
      *
      * @param request 流水线保存请求体

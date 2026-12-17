@@ -174,10 +174,12 @@ class DeviceTaskDispatcher(
         script: String,
         timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
         workingDir: String? = null,
+        onDispatched: (DeviceTaskRecord) -> Unit = {},
     ): CompletableFuture<DeviceTaskRecord> {
         val future = CompletableFuture<DeviceTaskRecord>()
         val dispatched = dispatchShell(devicePublicKey, script, timeoutSeconds, workingDir)
         pendingCompletions[dispatched.taskId] = future
+        onDispatched(dispatched)
 
         val latest = deviceTaskMapper.findByTaskId(dispatched.taskId)
         if (latest != null &&
@@ -232,7 +234,11 @@ class DeviceTaskDispatcher(
                         this.taskId = taskId
                     }
             }
-        return talonWebSocketHandler.sendFrame(existing.devicePublicKey, frame)
+        val sent = talonWebSocketHandler.sendFrame(existing.devicePublicKey, frame)
+        deviceTaskMapper.findByTaskId(taskId)?.let { cancelledRecord ->
+            pendingCompletions.remove(taskId)?.complete(cancelledRecord)
+        }
+        return sent
     }
 
     companion object {
