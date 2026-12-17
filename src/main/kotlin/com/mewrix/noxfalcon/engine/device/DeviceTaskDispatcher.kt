@@ -104,6 +104,7 @@ class DeviceTaskDispatcher(
         script: String,
         timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
         workingDir: String? = null,
+        onTaskCreated: (String) -> Unit = {},
     ): DeviceTaskRecord {
         require(script.isNotBlank()) { "Shell script must not be blank" }
         require(timeoutSeconds > 0) { "Timeout seconds must be positive" }
@@ -126,6 +127,7 @@ class DeviceTaskDispatcher(
             status = DeviceTaskStatus.PENDING.name,
             createdAt = now,
         )
+        onTaskCreated(taskId)
 
         val frame =
             talonFrame {
@@ -177,9 +179,32 @@ class DeviceTaskDispatcher(
         onDispatched: (DeviceTaskRecord) -> Unit = {},
     ): CompletableFuture<DeviceTaskRecord> {
         val future = CompletableFuture<DeviceTaskRecord>()
-        val dispatched = dispatchShell(devicePublicKey, script, timeoutSeconds, workingDir)
-        pendingCompletions[dispatched.taskId] = future
-        onDispatched(dispatched)
+        val dispatched =
+            dispatchShell(
+                devicePublicKey = devicePublicKey,
+                script = script,
+                timeoutSeconds = timeoutSeconds,
+                workingDir = workingDir,
+                onTaskCreated = { taskId ->
+                    pendingCompletions[taskId] = future
+                    onDispatched(
+                        DeviceTaskRecord(
+                            taskId = taskId,
+                            devicePublicKey = devicePublicKey,
+                            action = ACTION_SHELL,
+                            script = script,
+                            timeoutSeconds = timeoutSeconds,
+                            status = DeviceTaskStatus.PENDING.name,
+                            exitCode = null,
+                            stdout = null,
+                            stderr = null,
+                            error = null,
+                            createdAt = Instant.now().epochSecond,
+                            finishedAt = null,
+                        ),
+                    )
+                },
+            )
 
         val latest = deviceTaskMapper.findByTaskId(dispatched.taskId)
         if (latest != null &&

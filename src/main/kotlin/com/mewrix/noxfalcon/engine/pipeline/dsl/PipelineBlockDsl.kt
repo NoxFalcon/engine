@@ -85,6 +85,7 @@ class PipelineDslContext(
         private var agent: PipelineAgent? = null
         private var triggers: List<PipelineTrigger>? = null
         private var tasks: List<PipelineTask>? = null
+        private val env = LinkedHashMap<String, String>()
 
         /**
          * 声明流水线名称，保存时覆盖基础配置并锁定不可修改。
@@ -158,6 +159,30 @@ class PipelineDslContext(
         }
 
         /**
+         * 声明流水线级环境变量（键值对 Map 形式）。
+         *
+         * @param vars 环境变量键值对
+         */
+        @Suppress("unused")
+        fun env(vars: Map<*, *>) {
+            PipelineEnvHelper.putAllValidated(env, vars)
+        }
+
+        /**
+         * 声明单个流水线级环境变量。
+         *
+         * @param key 变量名
+         * @param value 变量值
+         */
+        @Suppress("unused")
+        fun env(
+            key: String,
+            value: Any?,
+        ) {
+            PipelineEnvHelper.putValidated(env, key, value)
+        }
+
+        /**
          * 校验并提取 `tasks { ... }` 块配置，拦截重复声明。
          *
          * @param body `tasks { ... }` 闭包
@@ -172,9 +197,9 @@ class PipelineDslContext(
             }
             tasks =
                 if (stepExecutor != null) {
-                    TasksDsl.runtime(body, stepExecutor)
+                    TasksDsl.runtime(body, env.toMap(), stepExecutor)
                 } else {
-                    TasksDsl.check(body)
+                    TasksDsl.check(body, env.toMap())
                 }
         }
 
@@ -195,6 +220,7 @@ class PipelineDslContext(
                 agent = agent,
                 triggers = triggers.orEmpty(),
                 tasks = tasks.orEmpty(),
+                env = env.toMap(),
             )
         }
     }

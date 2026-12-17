@@ -10,9 +10,13 @@ sealed interface PipelineStep {
      * 在目标节点工作目录下执行 Shell 脚本。
      *
      * @property script Shell 脚本内容
+     * @property timeoutSeconds 可选单步超时时间（秒）
+     * @property env 合并后的环境变量映射
      */
     data class Shell(
         val script: String,
+        val timeoutSeconds: Int? = null,
+        val env: Map<String, String> = emptyMap(),
     ) : PipelineStep
 }
 
@@ -35,27 +39,34 @@ object TasksDsl {
      * 保存校验阶段解析 `tasks { ... }` 闭包，验证任务与步骤结构合法性但不执行实际命令。
      *
      * @param body `tasks { ... }` 闭包
+     * @param baseEnv 从流水线层级继承的环境变量
      * @return 解析得到的 [PipelineTask] 列表
      */
-    fun check(body: Closure<*>): List<PipelineTask> = evaluate(body, stepExecutor = null)
+    fun check(
+        body: Closure<*>,
+        baseEnv: Map<String, String> = emptyMap(),
+    ): List<PipelineTask> = evaluate(body, baseEnv = baseEnv, stepExecutor = null)
 
     /**
      * 运行期阶段执行 `tasks { ... }` 闭包，并通过 [stepExecutor] 按序执行各步骤。
      *
      * @param body `tasks { ... }` 闭包
+     * @param baseEnv 从流水线层级继承的环境变量
      * @param stepExecutor 步骤执行回调
      * @return 执行完成的 [PipelineTask] 列表
      */
     fun runtime(
         body: Closure<*>,
+        baseEnv: Map<String, String> = emptyMap(),
         stepExecutor: (taskName: String, step: PipelineStep) -> Unit,
-    ): List<PipelineTask> = evaluate(body, stepExecutor = stepExecutor)
+    ): List<PipelineTask> = evaluate(body, baseEnv = baseEnv, stepExecutor = stepExecutor)
 
     private fun evaluate(
         body: Closure<*>,
+        baseEnv: Map<String, String>,
         stepExecutor: ((taskName: String, step: PipelineStep) -> Unit)?,
     ): List<PipelineTask> {
-        val scope = TasksScope(stepExecutor)
+        val scope = TasksScope(baseEnv, stepExecutor)
         body.delegate = scope
         body.resolveStrategy = Closure.DELEGATE_FIRST
         body.call()
@@ -72,6 +83,7 @@ object TasksDsl {
      * `tasks { ... }` 闭包内部委派作用域。
      */
     private class TasksScope(
+        private val baseEnv: Map<String, String>,
         private val stepExecutor: ((taskName: String, step: PipelineStep) -> Unit)?,
     ) {
         val tasks = mutableListOf<PipelineTask>()
@@ -102,7 +114,7 @@ object TasksDsl {
                     messageArgs = listOf(trimmed),
                 )
             }
-            val taskScope = TaskScope(trimmed, stepExecutor)
+            val taskScope = TaskScope(trimmed, baseEnv, stepExecutor)
             body.delegate = taskScope
             body.resolveStrategy = Closure.DELEGATE_FIRST
             body.call()
@@ -111,13 +123,63 @@ object TasksDsl {
     }
 
     /**
-     * `task(...) { ... }` 闭包内部委派作用域，支持 `sh` 等步骤指令。
+     * `task(...) { ... }` 闭包内部委派作用域，支持 `env`、`timeout` 与 `sh` 指令。
      */
     private class TaskScope(
         private val taskName: String,
+        baseEnv: Map<String, String>,
         private val stepExecutor: ((taskName: String, step: PipelineStep) -> Unit)?,
     ) {
         val steps = mutableListOf<PipelineStep>()
+        private val taskEnv = LinkedHashMap<String, String>(baseEnv)
+        private var timeoutSeconds: Int? = null
+
+        /**
+         * 声明或覆盖任务级环境变量。
+         *
+         * @param vars 环境变量键值对
+         */
+        @Suppress("unused")
+        fun env(vars: Map<*, *>) {
+            PipelineEnvHelper.putAllValidated(taskEnv, vars)
+        }
+
+        /**
+         * 声明或覆盖单个任务级环境变量。
+         *
+         * @param key 变量名
+         * @param value 变量值
+         */
+        @Suppress("unused")
+        fun env(
+            key: String,
+            value: Any?,
+        ) {
+            PipelineEnvHelper.putValidated(taskEnv, key, value)
+        }
+
+        /**
+         * 设置当前任务中 `sh` 步骤的单步超时时间（秒）。
+         *
+         * @param seconds 超时秒数，必须大于 0
+         */
+        @Suppress("unused")
+        fun timeout(seconds: Int) {
+            if (timeoutSeconds != null) {
+                throw PipelineDslException(
+                    message = "Duplicate 'timeout' declaration in task '$taskName'",
+                    messageTag = "pipeline.dsl.error.task_timeout_duplicate",
+                    messageArgs = listOf(taskName),
+                )
+            }
+            if (seconds <= 0) {
+                throw PipelineDslException(
+                    message = "Task timeout must be positive",
+                    messageTag = "pipeline.dsl.error.task_timeout_invalid",
+                )
+            }
+            timeoutSeconds = seconds
+        }
 
         /**
          * 声明并在运行期执行 Shell 命令步骤。
@@ -132,7 +194,12 @@ object TasksDsl {
                     messageTag = "pipeline.dsl.error.task_sh_blank",
                 )
             }
-            val step = PipelineStep.Shell(script = script)
+            val step =
+                PipelineStep.Shell(
+                    script = script,
+                    timeoutSeconds = timeoutSeconds,
+                    env = taskEnv.toMap(),
+                )
             steps.add(step)
             stepExecutor?.invoke(taskName, step)
         }

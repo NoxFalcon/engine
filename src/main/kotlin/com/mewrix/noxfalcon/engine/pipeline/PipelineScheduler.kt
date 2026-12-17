@@ -582,11 +582,13 @@ class PipelineScheduler(
                     val dispatcher =
                         deviceTaskDispatcher
                             ?: throw IllegalStateException("DeviceTaskDispatcher is not available")
+                    val effectiveScript = prependEnv(step.script, step.env, prepared.workspacePath)
                     val completed =
                         dispatcher
                             .dispatchShellAndWait(
                                 devicePublicKey = deviceKey,
-                                script = step.script,
+                                script = effectiveScript,
+                                timeoutSeconds = step.timeoutSeconds ?: DeviceTaskDispatcher.DEFAULT_TIMEOUT_SECONDS,
                                 workingDir = prepared.workspacePath,
                                 onDispatched = { dispatched ->
                                     activeContext.currentDeviceTaskId.set(dispatched.taskId)
@@ -736,6 +738,29 @@ class PipelineScheduler(
 
         fun stderrSnapshot(): String? =
             synchronized(stderrBuffer) { if (stderrBuffer.isEmpty()) null else stderrBuffer.toString() }
+    }
+
+    private fun prependEnv(
+        script: String,
+        env: Map<String, String>,
+        workspacePath: String?,
+    ): String {
+        if (env.isEmpty()) {
+            return script
+        }
+        val isWindows =
+            workspacePath?.let { it.contains('\\') || (it.length >= 2 && it[1] == ':') } == true
+        val prefix =
+            env.entries.joinToString(separator = "\n") { (key, value) ->
+                if (isWindows) {
+                    val escaped = value.replace("'", "''")
+                    "\$env:$key = '$escaped'"
+                } else {
+                    val escaped = value.replace("'", "'\\''")
+                    "export $key='$escaped'"
+                }
+            }
+        return "$prefix\n$script"
     }
 
     private data class PreparedExecution(

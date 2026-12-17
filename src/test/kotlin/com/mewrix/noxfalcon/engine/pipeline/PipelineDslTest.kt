@@ -89,6 +89,9 @@ class PipelineDslTest {
                 "pipeline { name 'a'; tasks { task('') {} } }",
                 "pipeline { name 'a'; tasks { task('build') {}; task('build') {} } }",
                 "pipeline { name 'a'; tasks { task('build') { unknown() } } }",
+                "pipeline { name 'a'; env 'BAD-KEY': '1' }",
+                "pipeline { name 'a'; tasks { task('build') { timeout(0) } } }",
+                "pipeline { name 'a'; tasks { task('build') { timeout(10); timeout(20) } } }",
                 "pipeline { name 'a'; tasks { task('build') { sh '  ' } } }",
                 "pipeline { name 'a'; tasks { task('a') {} }; tasks { task('b') {} } }",
                 "pipeline { while (true) {} }",
@@ -134,5 +137,33 @@ class PipelineDslTest {
                 """.trimIndent(),
             )
         assertEquals(listOf(PipelineTrigger.Cron("0 */2 * * * *")), sixField.triggers)
+    }
+
+    @Test
+    fun `validateForSave extracts pipeline and task env with task timeout`() {
+        val def =
+            pipelineDsl.validateForSave(
+                """
+                pipeline {
+                    name 'env-timeout'
+                    env APP_ENV: 'prod', SHARED: 'base'
+                    tasks {
+                        task('build') {
+                            env SHARED: 'override', STEP_VAR: '1'
+                            timeout(120)
+                            sh 'echo hi'
+                        }
+                    }
+                }
+                """.trimIndent(),
+            )
+        assertEquals(mapOf("APP_ENV" to "prod", "SHARED" to "base"), def.env)
+        val step =
+            def.tasks
+                .single()
+                .steps
+                .single() as PipelineStep.Shell
+        assertEquals(120, step.timeoutSeconds)
+        assertEquals(mapOf("APP_ENV" to "prod", "SHARED" to "override", "STEP_VAR" to "1"), step.env)
     }
 }

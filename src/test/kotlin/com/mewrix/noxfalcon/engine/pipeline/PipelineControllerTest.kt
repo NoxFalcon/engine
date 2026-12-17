@@ -122,6 +122,7 @@ class PipelineControllerTest {
                 "pipeline",
                 "name",
                 "description",
+                "env",
                 "agent",
                 "name",
                 "triggers",
@@ -130,6 +131,8 @@ class PipelineControllerTest {
                 "tasks",
                 "task",
                 "sh",
+                "env",
+                "timeout",
             ),
             labels,
         )

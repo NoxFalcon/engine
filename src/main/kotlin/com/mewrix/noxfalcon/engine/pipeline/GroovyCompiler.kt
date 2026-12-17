@@ -19,6 +19,7 @@ import org.codehaus.groovy.ast.expr.ListExpression
 import org.codehaus.groovy.ast.expr.MapEntryExpression
 import org.codehaus.groovy.ast.expr.MapExpression
 import org.codehaus.groovy.ast.expr.MethodCallExpression
+import org.codehaus.groovy.ast.expr.NamedArgumentListExpression
 import org.codehaus.groovy.ast.expr.NotExpression
 import org.codehaus.groovy.ast.expr.PostfixExpression
 import org.codehaus.groovy.ast.expr.PrefixExpression
@@ -182,6 +183,7 @@ class GroovyCompiler {
                 MapEntryExpression::class.java,
                 MapExpression::class.java,
                 MethodCallExpression::class.java,
+                NamedArgumentListExpression::class.java,
                 NotExpression::class.java,
                 PostfixExpression::class.java,
                 PrefixExpression::class.java,

@@ -70,6 +70,14 @@ enum class PipelineDslSymbol(
         docTag = "pipeline.dsl.description.doc",
         insertText = $$"description '${1:description}'",
     ),
+    PIPELINE_ENV(
+        keyword = "env",
+        kind = PipelineDslKind.DIRECTIVE,
+        scope = PipelineDslScope.PIPELINE,
+        detail = "env(key: value)",
+        docTag = "pipeline.dsl.env.doc",
+        insertText = $$"env ${1:KEY}: '${2:value}'",
+    ),
     AGENT(
         keyword = "agent",
         kind = PipelineDslKind.BLOCK,
@@ -134,6 +142,22 @@ enum class PipelineDslSymbol(
         docTag = "pipeline.dsl.task.sh.doc",
         insertText = $$"sh '${1:echo hello}'",
     ),
+    TASK_ENV(
+        keyword = "env",
+        kind = PipelineDslKind.DIRECTIVE,
+        scope = PipelineDslScope.TASK,
+        detail = "env(key: value)",
+        docTag = "pipeline.dsl.task.env.doc",
+        insertText = $$"env ${1:KEY}: '${2:value}'",
+    ),
+    TASK_TIMEOUT(
+        keyword = "timeout",
+        kind = PipelineDslKind.DIRECTIVE,
+        scope = PipelineDslScope.TASK,
+        detail = "timeout(seconds)",
+        docTag = "pipeline.dsl.task.timeout.doc",
+        insertText = $$"timeout ${1:60}",
+    ),
 }
 
 /**
@@ -159,6 +183,7 @@ class PipelineDslException(
  * @property agent 执行节点选择器（未声明时为 `null`）
  * @property triggers 已声明的触发器列表
  * @property tasks 已声明的任务列表
+ * @property env 流水线级环境变量映射
  */
 data class PipelineDefinition(
     val name: String = "",
@@ -166,4 +191,51 @@ data class PipelineDefinition(
     val agent: PipelineAgent? = null,
     val triggers: List<PipelineTrigger> = emptyList(),
     val tasks: List<PipelineTask> = emptyList(),
+    val env: Map<String, String> = emptyMap(),
 )
+
+/**
+ * 环境变量 DSL 共享校验与合并工具。
+ */
+internal object PipelineEnvHelper {
+    private val ENV_KEY_PATTERN = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+
+    /**
+     * 校验环境变量名并将键值对写入目标映射。
+     *
+     * @param target 目标环境变量映射
+     * @param key 变量名
+     * @param value 变量值
+     */
+    fun putValidated(
+        target: MutableMap<String, String>,
+        key: String,
+        value: Any?,
+    ) {
+        val trimmed = key.trim()
+        if (!ENV_KEY_PATTERN.matches(trimmed)) {
+            throw PipelineDslException(
+                message = "Invalid environment variable name '$key'",
+                messageTag = "pipeline.dsl.error.env_name_invalid",
+                messageArgs = listOf(key),
+            )
+        }
+        target[trimmed] = value?.toString() ?: ""
+    }
+
+    /**
+     * 批量校验并写入环境变量映射。
+     *
+     * @param target 目标环境变量映射
+     * @param vars 原始键值对
+     */
+    fun putAllValidated(
+        target: MutableMap<String, String>,
+        vars: Map<*, *>,
+    ) {
+        for ((rawKey, rawValue) in vars) {
+            val key = rawKey?.toString() ?: ""
+            putValidated(target, key, rawValue)
+        }
+    }
+}
