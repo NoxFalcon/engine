@@ -78,7 +78,7 @@ class PipelineControllerTest {
                     mapOf(
                         "name" to "deploy-api-v2",
                         "description" to "Updated",
-                        "script" to "pipeline { triggers { manual() } }",
+                        "script" to "pipeline { /* updated */ }",
                     ),
             )
         assertEquals(200, updateRes.statusCode())
@@ -106,7 +106,7 @@ class PipelineControllerTest {
 
         val data = objectMapper.readTree(res.body())["data"]
         val labels = (0 until data.size()).map { data[it]["label"].asString() }
-        assertEquals(listOf("pipeline", "triggers", "manual", "cron"), labels)
+        assertEquals(listOf("pipeline"), labels)
     }
 
     @Test
@@ -115,7 +115,7 @@ class PipelineControllerTest {
         val baseUri = "http://localhost:$port/api/v1/pipelines"
 
         // 创建时拒绝缺少 pipeline 块的脚本与沙箱违规脚本
-        for (badScript in listOf("def x = 1", "System.exit(1)", "pipeline { triggers { cron('bad') } }")) {
+        for (badScript in listOf("def x = 1", "System.exit(1)")) {
             val res =
                 sendJson(
                     method = "POST",

@@ -88,8 +88,8 @@ data class PipelineResponse(
  * 流水线 DSL 语法补全项描述。
  *
  * @property label 补全关键字名称
- * @property kind 补全类别（`block` / `trigger`）
- * @property scope 适用作用域（`top_level` / `pipeline` / `triggers`）
+ * @property kind 补全类别（`block`）
+ * @property scope 适用作用域（`top_level`）
  * @property detail 简明签名提示
  * @property documentation 本地化说明文本
  * @property insertText CodeMirror 片段插入模板
