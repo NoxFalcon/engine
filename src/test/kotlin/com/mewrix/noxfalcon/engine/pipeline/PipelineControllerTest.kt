@@ -260,6 +260,9 @@ class PipelineControllerTest {
         val runsData = objectMapper.readTree(listRunsRes.body())["data"]
         assertEquals(1, runsData.size())
         assertEquals(runId, runsData[0]["runId"].asString())
+        assertEquals("SUCCEEDED", runsData[0]["status"].asString())
+        assertEquals(true, runsData[0]["tasks"].isArray)
+        assertEquals(0, runsData[0]["tasks"].size())
 
         assertEquals(404, sendGet(URI.create("$baseUri/runs/missing-run"), token).statusCode())
     }

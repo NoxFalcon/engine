@@ -359,6 +359,18 @@ class TalonWebSocketTest {
         assertEquals(publicKey, schedSnapshot.devicePublicKey)
         assertEquals("/var/lib/talon/workspaces/pipe-sched-1", schedSnapshot.workspacePath)
 
+        // 验证运行记录与 task 步骤日志已持久化到 data.db
+        val persistedRun = pipelineScheduler.getRun(scheduledHandle.runId)
+        assertEquals(PipelineRunStatus.SUCCEEDED, persistedRun?.status)
+        val taskRuns = pipelineScheduler.listTaskRuns(scheduledHandle.runId)
+        assertEquals(1, taskRuns.size)
+        assertEquals("build", taskRuns[0].taskName)
+        assertEquals(1, taskRuns[0].stepIndex)
+        assertEquals("echo hi", taskRuns[0].script)
+        assertEquals("SUCCEEDED", taskRuns[0].status)
+        assertEquals(0, taskRuns[0].exitCode)
+        assertEquals("hi\n", taskRuns[0].stdout)
+
         // 验证指定不在线节点时允许入队等待，并在超过排队超时后取消为 CANCELLED
         val waitingHandle =
             pipelineScheduler.enqueue(

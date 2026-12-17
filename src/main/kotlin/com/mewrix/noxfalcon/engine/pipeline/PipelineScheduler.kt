@@ -10,8 +10,11 @@ import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineAgent
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineBlockDsl
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDslException
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineStep
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.SmartLifecycle
+import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Component
 import java.time.Duration
 import java.time.Instant
@@ -23,6 +26,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -87,6 +91,7 @@ class PipelineScheduler(
     private val talonWebSocketHandler: TalonWebSocketHandler? = null,
     private val deviceWorkspaceManager: DeviceWorkspaceManager? = null,
     private val deviceTaskDispatcher: DeviceTaskDispatcher? = null,
+    private val pipelineRunMapper: PipelineRunMapper? = null,
     maxConcurrentRuns: Int = DEFAULT_MAX_CONCURRENT_RUNS,
 ) : SmartLifecycle {
     @Autowired
@@ -97,6 +102,7 @@ class PipelineScheduler(
         talonWebSocketHandler: TalonWebSocketHandler,
         deviceWorkspaceManager: DeviceWorkspaceManager,
         deviceTaskDispatcher: DeviceTaskDispatcher,
+        pipelineRunMapper: PipelineRunMapper,
     ) : this(
         pipelineDsl = pipelineDsl,
         sandboxRuntime = sandboxRuntime,
@@ -104,6 +110,7 @@ class PipelineScheduler(
         talonWebSocketHandler = talonWebSocketHandler,
         deviceWorkspaceManager = deviceWorkspaceManager,
         deviceTaskDispatcher = deviceTaskDispatcher,
+        pipelineRunMapper = pipelineRunMapper,
         maxConcurrentRuns = DEFAULT_MAX_CONCURRENT_RUNS,
     )
 
@@ -118,6 +125,7 @@ class PipelineScheduler(
         talonWebSocketHandler = null,
         deviceWorkspaceManager = null,
         deviceTaskDispatcher = null,
+        pipelineRunMapper = null,
         maxConcurrentRuns = maxConcurrentRuns,
     )
 
@@ -174,6 +182,13 @@ class PipelineScheduler(
                 errorMessage = initialMessage,
                 queuedAt = now,
             )
+        pipelineRunMapper?.insertRun(
+            runId = runId,
+            pipelineId = pipelineId,
+            status = PipelineRunStatus.QUEUED.name,
+            errorMessage = initialMessage,
+            queuedAt = now,
+        )
 
         val completion = CompletableFuture<PipelineRunSnapshot>()
         val queued =
@@ -214,28 +229,55 @@ class PipelineScheduler(
                 finishedAt = Instant.now().epochSecond,
             )
         runs[runId] = cancelled
+        persistTerminalRun(cancelled)
         removed.completion.complete(cancelled)
         return true
     }
 
     /**
-     * 按运行 ID 查询当前内存态运行快照。
+     * 按运行 ID 查询当前运行快照（优先从持久化存储读取）。
      *
      * @param runId 运行唯一标识
      * @return 运行快照，不存在时返回 `null`
      */
-    fun getRun(runId: String): PipelineRunSnapshot? = runs[runId]
+    fun getRun(runId: String): PipelineRunSnapshot? = pipelineRunMapper?.findRunById(runId)?.toSnapshot() ?: runs[runId]
 
     /**
-     * 按提交顺序倒序查询指定流水线的内存态运行快照列表。
+     * 按提交顺序倒序查询指定流水线的运行快照列表（优先从持久化存储读取）。
      *
      * @param pipelineId 流水线唯一标识
      * @return 运行快照列表
      */
     fun listRuns(pipelineId: String): List<PipelineRunSnapshot> =
-        runs.values
-            .filter { it.pipelineId == pipelineId }
-            .sortedByDescending { sequenceOrder[it.runId] ?: 0L }
+        pipelineRunMapper?.listRunsByPipelineId(pipelineId)?.map { it.toSnapshot() }
+            ?: runs.values
+                .filter { it.pipelineId == pipelineId }
+                .sortedByDescending { sequenceOrder[it.runId] ?: 0L }
+
+    /**
+     * 查询指定运行下的任务步骤执行记录列表。
+     *
+     * @param runId 运行唯一标识
+     * @return 任务步骤记录列表
+     */
+    fun listTaskRuns(runId: String): List<PipelineTaskRunRecord> =
+        pipelineRunMapper?.listTaskRunsByRunId(runId) ?: emptyList()
+
+    /**
+     * 应用启动后将上次停机遗留的 `QUEUED` / `RUNNING` 运行记录标记为 `FAILED`。
+     */
+    @EventListener(ApplicationReadyEvent::class)
+    fun recoverIncompleteRuns() {
+        val mapper = pipelineRunMapper ?: return
+        val updated =
+            mapper.failIncompleteRuns(
+                error = "Engine restarted while run was in progress",
+                finishedAt = Instant.now().epochSecond,
+            )
+        if (updated > 0) {
+            logger.warn("Marked {} incomplete pipeline runs as FAILED on startup", updated)
+        }
+    }
 
     /**
      * 启动后台虚拟线程调度循环。
@@ -325,6 +367,7 @@ class PipelineScheduler(
                     finishedAt = Instant.now().epochSecond,
                 )
             runs[expired.runId] = cancelled
+            persistTerminalRun(cancelled)
             expired.completion.complete(cancelled)
         }
 
@@ -345,6 +388,7 @@ class PipelineScheduler(
                 startedAt = startedAt,
             )
         }
+        pipelineRunMapper?.markRunStarted(runId = item.runId, startedAt = startedAt)
 
         try {
             val preparationFuture: CompletableFuture<PreparedExecution> =
@@ -363,9 +407,16 @@ class PipelineScheduler(
 
             preparationFuture
                 .thenCompose { prepared ->
+                    val stepCounter = AtomicInteger(0)
                     val context =
                         PipelineBlockDsl.runtimeContext { taskName, step ->
-                            executePipelineStep(prepared, taskName, step)
+                            executePipelineStep(
+                                runId = item.runId,
+                                stepIndex = stepCounter.incrementAndGet(),
+                                prepared = prepared,
+                                taskName = taskName,
+                                step = step,
+                            )
                         }
                     sandboxRuntime
                         .executeAsync(item.script, context.binding, item.timeout)
@@ -399,6 +450,7 @@ class PipelineScheduler(
                             finalSnapshot
                         }
                     runs[item.runId] = resolved
+                    persistTerminalRun(resolved)
                     item.completion.complete(resolved)
                 }
         } catch (ex: Throwable) {
@@ -410,40 +462,115 @@ class PipelineScheduler(
                     finishedAt = Instant.now().epochSecond,
                 )
             runs[item.runId] = failedSnapshot
+            persistTerminalRun(failedSnapshot)
             item.completion.complete(failedSnapshot)
         }
     }
 
     private fun executePipelineStep(
+        runId: String,
+        stepIndex: Int,
         prepared: PreparedExecution,
         taskName: String,
         step: PipelineStep,
     ) {
         when (step) {
             is PipelineStep.Shell -> {
-                val deviceKey =
-                    prepared.devicePublicKey
-                        ?: throw PipelineDslException(
-                            message = "Pipeline must declare 'agent' to execute 'sh' steps",
-                            messageTag = "pipeline.dsl.error.agent_required_for_sh",
+                val taskRunId = UUID.randomUUID().toString()
+                val startedAt = Instant.now().epochSecond
+                pipelineRunMapper?.insertTaskRun(
+                    id = taskRunId,
+                    runId = runId,
+                    taskName = taskName,
+                    stepIndex = stepIndex,
+                    script = step.script,
+                    status = PipelineRunStatus.RUNNING.name,
+                    startedAt = startedAt,
+                )
+                try {
+                    val deviceKey =
+                        prepared.devicePublicKey
+                            ?: throw PipelineDslException(
+                                message = "Pipeline must declare 'agent' to execute 'sh' steps",
+                                messageTag = "pipeline.dsl.error.agent_required_for_sh",
+                            )
+                    val dispatcher =
+                        deviceTaskDispatcher
+                            ?: throw IllegalStateException("DeviceTaskDispatcher is not available")
+                    val completed =
+                        dispatcher
+                            .dispatchShellAndWait(
+                                devicePublicKey = deviceKey,
+                                script = step.script,
+                                workingDir = prepared.workspacePath,
+                            ).get()
+                    val succeeded = completed.status == DeviceTaskStatus.SUCCEEDED.name && completed.exitCode == 0
+                    val detail =
+                        if (!succeeded) {
+                            completed.error ?: completed.stderr ?: "exitCode=${completed.exitCode}"
+                        } else {
+                            completed.error
+                        }
+                    pipelineRunMapper?.completeTaskRun(
+                        id = taskRunId,
+                        deviceTaskId = completed.taskId,
+                        status = completed.status,
+                        exitCode = completed.exitCode,
+                        stdout = completed.stdout,
+                        stderr = completed.stderr,
+                        errorMessage = detail,
+                        finishedAt = completed.finishedAt ?: Instant.now().epochSecond,
+                    )
+                    if (!succeeded) {
+                        throw IllegalStateException("Task '$taskName' failed: $detail")
+                    }
+                } catch (ex: Throwable) {
+                    val cause = unwrap(ex)
+                    if (cause !is IllegalStateException ||
+                        cause.message?.startsWith("Task '$taskName' failed:") != true
+                    ) {
+                        pipelineRunMapper?.completeTaskRun(
+                            id = taskRunId,
+                            deviceTaskId = null,
+                            status = DeviceTaskStatus.FAILED.name,
+                            exitCode = null,
+                            stdout = null,
+                            stderr = null,
+                            errorMessage = cause.message ?: cause::class.simpleName,
+                            finishedAt = Instant.now().epochSecond,
                         )
-                val dispatcher =
-                    deviceTaskDispatcher
-                        ?: throw IllegalStateException("DeviceTaskDispatcher is not available")
-                val completed =
-                    dispatcher
-                        .dispatchShellAndWait(
-                            devicePublicKey = deviceKey,
-                            script = step.script,
-                            workingDir = prepared.workspacePath,
-                        ).get()
-                if (completed.status != DeviceTaskStatus.SUCCEEDED.name || completed.exitCode != 0) {
-                    val detail = completed.error ?: completed.stderr ?: "exitCode=${completed.exitCode}"
-                    throw IllegalStateException("Task '$taskName' failed: $detail")
+                    }
+                    throw ex
                 }
             }
         }
     }
+
+    private fun persistTerminalRun(snapshot: PipelineRunSnapshot) {
+        pipelineRunMapper?.completeRun(
+            runId = snapshot.runId,
+            status = snapshot.status.name,
+            devicePublicKey = snapshot.devicePublicKey,
+            workspacePath = snapshot.workspacePath,
+            errorMessage = snapshot.errorMessage,
+            durationMs = snapshot.durationMs,
+            finishedAt = snapshot.finishedAt ?: Instant.now().epochSecond,
+        )
+    }
+
+    private fun PipelineRunRecord.toSnapshot(): PipelineRunSnapshot =
+        PipelineRunSnapshot(
+            runId = runId,
+            pipelineId = pipelineId,
+            status = PipelineRunStatus.valueOf(status),
+            devicePublicKey = devicePublicKey,
+            workspacePath = workspacePath,
+            errorMessage = errorMessage,
+            durationMs = durationMs,
+            queuedAt = queuedAt,
+            startedAt = startedAt,
+            finishedAt = finishedAt,
+        )
 
     private fun releaseSlotAndWake() {
         concurrencySlots.release()
@@ -481,6 +608,7 @@ class PipelineScheduler(
     )
 
     companion object {
+        private val logger = LoggerFactory.getLogger(PipelineScheduler::class.java)
         const val DEFAULT_MAX_CONCURRENT_RUNS = 4
         private const val MAINTAIN_INTERVAL_MS = 100L
         val DEFAULT_QUEUE_TIMEOUT: Duration = Duration.ofMinutes(5)

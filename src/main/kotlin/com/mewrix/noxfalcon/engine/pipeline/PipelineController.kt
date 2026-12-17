@@ -114,7 +114,54 @@ data class PipelineDslCompletion(
 )
 
 /**
- * 流水线单次运行状态响应载荷（内存态）。
+ * 流水线任务步骤执行日志响应载荷。
+ *
+ * @property id 任务步骤记录 ID
+ * @property runId 所属运行 ID
+ * @property taskName 任务名称
+ * @property stepIndex 步骤序号（从 1 开始）
+ * @property script 执行脚本内容
+ * @property deviceTaskId 设备侧任务 ID
+ * @property status 执行状态
+ * @property exitCode 进程退出码
+ * @property stdout 标准输出
+ * @property stderr 标准错误输出
+ * @property errorMessage 错误描述
+ * @property startedAt 开始时间（Unix 秒）
+ * @property finishedAt 完成时间（Unix 秒）
+ */
+@Schema(description = "流水线任务步骤执行记录")
+data class PipelineTaskRunResponse(
+    @field:Schema(description = "任务步骤记录 ID")
+    val id: String,
+    @field:Schema(description = "所属运行 ID")
+    val runId: String,
+    @field:Schema(description = "任务名称")
+    val taskName: String,
+    @field:Schema(description = "步骤序号（从 1 开始）")
+    val stepIndex: Int,
+    @field:Schema(description = "执行脚本内容")
+    val script: String,
+    @field:Schema(description = "设备侧任务 ID")
+    val deviceTaskId: String? = null,
+    @field:Schema(description = "执行状态", example = "SUCCEEDED")
+    val status: String,
+    @field:Schema(description = "进程退出码")
+    val exitCode: Int? = null,
+    @field:Schema(description = "标准输出")
+    val stdout: String? = null,
+    @field:Schema(description = "标准错误输出")
+    val stderr: String? = null,
+    @field:Schema(description = "错误描述")
+    val errorMessage: String? = null,
+    @field:Schema(description = "开始时间（Unix 秒）")
+    val startedAt: Long,
+    @field:Schema(description = "完成时间（Unix 秒）")
+    val finishedAt: Long? = null,
+)
+
+/**
+ * 流水线单次运行状态响应载荷。
  *
  * @property runId 运行唯一标识
  * @property pipelineId 所属流水线 ID
@@ -126,6 +173,7 @@ data class PipelineDslCompletion(
  * @property queuedAt 入队时间（Unix 秒）
  * @property startedAt 开始执行时间（Unix 秒）
  * @property finishedAt 完成时间（Unix 秒）
+ * @property tasks 任务步骤执行记录列表
  */
 @Schema(description = "流水线运行记录响应数据")
 data class PipelineRunResponse(
@@ -149,6 +197,8 @@ data class PipelineRunResponse(
     val startedAt: Long? = null,
     @field:Schema(description = "完成时间（Unix 秒）")
     val finishedAt: Long? = null,
+    @field:Schema(description = "任务步骤执行记录列表")
+    val tasks: List<PipelineTaskRunResponse> = emptyList(),
 )
 
 /**
@@ -476,6 +526,24 @@ class PipelineController(
             errorMessage = errorMessage,
             durationMs = durationMs,
             queuedAt = queuedAt,
+            startedAt = startedAt,
+            finishedAt = finishedAt,
+            tasks = pipelineScheduler.listTaskRuns(runId).map { it.toResponse() },
+        )
+
+    private fun PipelineTaskRunRecord.toResponse(): PipelineTaskRunResponse =
+        PipelineTaskRunResponse(
+            id = id,
+            runId = runId,
+            taskName = taskName,
+            stepIndex = stepIndex,
+            script = script,
+            deviceTaskId = deviceTaskId,
+            status = status,
+            exitCode = exitCode,
+            stdout = stdout,
+            stderr = stderr,
+            errorMessage = errorMessage,
             startedAt = startedAt,
             finishedAt = finishedAt,
         )
