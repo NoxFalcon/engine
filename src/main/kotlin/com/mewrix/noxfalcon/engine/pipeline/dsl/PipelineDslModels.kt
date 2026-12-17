@@ -51,6 +51,22 @@ enum class PipelineDslSymbol(
         docTag = "pipeline.dsl.pipeline.doc",
         insertText = $$"pipeline {\n  ${1}\n}",
     ),
+    PIPELINE_NAME(
+        keyword = "name",
+        kind = PipelineDslKind.DIRECTIVE,
+        scope = PipelineDslScope.PIPELINE,
+        detail = "name(pipelineName)",
+        docTag = "pipeline.dsl.name.doc",
+        insertText = $$"name '${1:pipeline-name}'",
+    ),
+    PIPELINE_DESCRIPTION(
+        keyword = "description",
+        kind = PipelineDslKind.DIRECTIVE,
+        scope = PipelineDslScope.PIPELINE,
+        detail = "description(text)",
+        docTag = "pipeline.dsl.description.doc",
+        insertText = $$"description '${1:description}'",
+    ),
     AGENT(
         keyword = "agent",
         kind = PipelineDslKind.BLOCK,
@@ -87,8 +103,12 @@ class PipelineDslException(
 /**
  * 从 Groovy `pipeline { ... }` 脚本解析得到的流水线配置定义。
  *
+ * @property name 脚本中声明的流水线名称（未声明时为 `null`）
+ * @property description 脚本中声明的流水线描述（未声明时为 `null`）
  * @property agent 执行节点选择器（未声明时为 `null`）
  */
 data class PipelineDefinition(
+    val name: String? = null,
+    val description: String? = null,
     val agent: PipelineAgent? = null,
 )

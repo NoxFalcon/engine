@@ -1,6 +1,7 @@
 package com.mewrix.noxfalcon.engine.pipeline
 
 import com.mewrix.noxfalcon.engine.i18n.I18n
+import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDefinition
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDslException
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDslSymbol
 import com.mewrix.noxfalcon.engine.web.ApiErrorCode
@@ -67,6 +68,8 @@ data class SavePipelineRequest(
  * @property name 流水线名称
  * @property description 流水线描述
  * @property script Groovy 流水线脚本文本
+ * @property nameLocked 名称是否由脚本声明并锁定不可在表单修改
+ * @property descriptionLocked 描述是否由脚本声明并锁定不可在表单修改
  * @property createdAt 创建时间（Unix 秒）
  * @property updatedAt 最后更新时间（Unix 秒）
  */
@@ -80,6 +83,10 @@ data class PipelineResponse(
     val description: String,
     @field:Schema(description = "Groovy 流水线脚本文本")
     val script: String,
+    @field:Schema(description = "名称是否由脚本接管并锁定")
+    val nameLocked: Boolean = false,
+    @field:Schema(description = "描述是否由脚本接管并锁定")
+    val descriptionLocked: Boolean = false,
     @field:Schema(description = "创建时间（Unix 秒）", example = "1797427012")
     val createdAt: Long,
     @field:Schema(description = "最后更新时间（Unix 秒）", example = "1797427012")
@@ -178,19 +185,17 @@ class PipelineController(
     fun createPipeline(
         @RequestBody request: SavePipelineRequest,
     ): ApiResponse<PipelineResponse> {
-        val name = request.name.trim()
-        val description = request.description.trim()
-        if (name.isEmpty() || request.script.isBlank()) {
-            return responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_REQUEST)
+        val (resolved, errorResponse) = resolveSavePayload(request)
+        if (errorResponse != null || resolved == null) {
+            return errorResponse!!
         }
-        validateScript(request.script)?.let { return it }
 
         val now = Instant.now().epochSecond
         val id = UUID.randomUUID().toString()
         pipelineMapper.insert(
             id = id,
-            name = name,
-            description = description,
+            name = resolved.name,
+            description = resolved.description,
             script = request.script,
             createdAt = now,
             updatedAt = now,
@@ -199,9 +204,11 @@ class PipelineController(
         return responseFactory.created(
             PipelineResponse(
                 id = id,
-                name = name,
-                description = description,
+                name = resolved.name,
+                description = resolved.description,
                 script = request.script,
+                nameLocked = resolved.nameLocked,
+                descriptionLocked = resolved.descriptionLocked,
                 createdAt = now,
                 updatedAt = now,
             ),
@@ -248,12 +255,10 @@ class PipelineController(
         @PathVariable id: String,
         @RequestBody request: SavePipelineRequest,
     ): ApiResponse<PipelineResponse> {
-        val name = request.name.trim()
-        val description = request.description.trim()
-        if (name.isEmpty() || request.script.isBlank()) {
-            return responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_REQUEST)
+        val (resolved, errorResponse) = resolveSavePayload(request)
+        if (errorResponse != null || resolved == null) {
+            return errorResponse!!
         }
-        validateScript(request.script)?.let { return it }
 
         val existing =
             pipelineMapper.findById(id)
@@ -261,8 +266,8 @@ class PipelineController(
         val now = Instant.now().epochSecond
         pipelineMapper.update(
             id = id,
-            name = name,
-            description = description,
+            name = resolved.name,
+            description = resolved.description,
             script = request.script,
             updatedAt = now,
         )
@@ -270,9 +275,11 @@ class PipelineController(
         return responseFactory.ok(
             PipelineResponse(
                 id = id,
-                name = name,
-                description = description,
+                name = resolved.name,
+                description = resolved.description,
                 script = request.script,
+                nameLocked = resolved.nameLocked,
+                descriptionLocked = resolved.descriptionLocked,
                 createdAt = existing.createdAt,
                 updatedAt = now,
             ),
@@ -302,34 +309,67 @@ class PipelineController(
     }
 
     /**
-     * 通过 GroovyRuntime 沙箱与保存期 DSL 委派校验脚本文本语法、结构并提取配置。
+     * 校验脚本文本并解析保存载荷，若脚本声明了 `name` 或 `description` 则覆盖入参并标记锁定。
      *
-     * @param scriptText Groovy 脚本文本
-     * @return 校验失败时返回 400 错误响应，校验通过返回 `null`
+     * @param request 流水线保存请求体
+     * @return 解析结果与错误响应二元组
      */
-    private fun validateScript(scriptText: String): ApiResponse<PipelineResponse>? =
-        try {
-            pipelineDsl.validateForSave(scriptText)
-            null
-        } catch (ex: GroovyCompileException) {
-            responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_SCRIPT, ex.message ?: "compile failed")
-        } catch (ex: PipelineDslException) {
-            val detail =
-                if (ex.messageTag != null) {
-                    i18n.getMessage(ex.messageTag, *ex.messageArgs.toTypedArray())
-                } else {
-                    ex.message ?: "invalid dsl"
-                }
-            responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_SCRIPT, detail)
+    private fun resolveSavePayload(
+        request: SavePipelineRequest,
+    ): Pair<ResolvedSavePayload?, ApiResponse<PipelineResponse>?> {
+        if (request.script.isBlank()) {
+            return null to responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_REQUEST)
         }
+        val definition: PipelineDefinition =
+            try {
+                pipelineDsl.validateForSave(request.script)
+            } catch (ex: GroovyCompileException) {
+                return null to
+                    responseFactory.error(
+                        PipelineErrorCode.INVALID_PIPELINE_SCRIPT,
+                        ex.message ?: "compile failed",
+                    )
+            } catch (ex: PipelineDslException) {
+                val detail =
+                    if (ex.messageTag != null) {
+                        i18n.getMessage(ex.messageTag, *ex.messageArgs.toTypedArray())
+                    } else {
+                        ex.message ?: "invalid dsl"
+                    }
+                return null to responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_SCRIPT, detail)
+            }
 
-    private fun PipelineRecord.toResponse(): PipelineResponse =
-        PipelineResponse(
+        val effectiveName = definition.name ?: request.name.trim()
+        if (effectiveName.isEmpty()) {
+            return null to responseFactory.error(PipelineErrorCode.INVALID_PIPELINE_REQUEST)
+        }
+        val effectiveDescription = definition.description ?: request.description.trim()
+        return ResolvedSavePayload(
+            name = effectiveName,
+            description = effectiveDescription,
+            nameLocked = definition.name != null,
+            descriptionLocked = definition.description != null,
+        ) to null
+    }
+
+    private fun PipelineRecord.toResponse(): PipelineResponse {
+        val definition = runCatching { pipelineDsl.validateForSave(script) }.getOrNull()
+        return PipelineResponse(
             id = id,
             name = name,
             description = description,
             script = script,
+            nameLocked = definition?.name != null,
+            descriptionLocked = definition?.description != null,
             createdAt = createdAt,
             updatedAt = updatedAt,
         )
+    }
+
+    private data class ResolvedSavePayload(
+        val name: String,
+        val description: String,
+        val nameLocked: Boolean,
+        val descriptionLocked: Boolean,
+    )
 }

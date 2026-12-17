@@ -68,7 +68,7 @@ class PipelineControllerTest {
         assertEquals(200, detailRes.statusCode())
         assertEquals("pipeline {}", objectMapper.readTree(detailRes.body())["data"]["script"].asString())
 
-        // 更新
+        // 更新（脚本声明 name 与 description 时覆盖入参并锁定）
         val updateRes =
             sendJson(
                 method = "PUT",
@@ -77,12 +77,25 @@ class PipelineControllerTest {
                 body =
                     mapOf(
                         "name" to "deploy-api-v2",
-                        "description" to "Updated",
-                        "script" to "pipeline { agent { name 'wsl' } }",
+                        "description" to "Form description",
+                        "script" to
+                            """
+                            pipeline {
+                                name 'dsl-override-name'
+                                description 'DSL description'
+                                agent {
+                                    name 'wsl'
+                                }
+                            }
+                            """.trimIndent(),
                     ),
             )
         assertEquals(200, updateRes.statusCode())
-        assertEquals("deploy-api-v2", objectMapper.readTree(updateRes.body())["data"]["name"].asString())
+        val updatedData = objectMapper.readTree(updateRes.body())["data"]
+        assertEquals("dsl-override-name", updatedData["name"].asString())
+        assertEquals("DSL description", updatedData["description"].asString())
+        assertEquals(true, updatedData["nameLocked"].asBoolean())
+        assertEquals(true, updatedData["descriptionLocked"].asBoolean())
 
         // 删除后查询返回 404
         val deleteRes =
@@ -106,7 +119,7 @@ class PipelineControllerTest {
 
         val data = objectMapper.readTree(res.body())["data"]
         val labels = (0 until data.size()).map { data[it]["label"].asString() }
-        assertEquals(listOf("pipeline", "agent", "name"), labels)
+        assertEquals(listOf("pipeline", "name", "description", "agent", "name"), labels)
     }
 
     @Test

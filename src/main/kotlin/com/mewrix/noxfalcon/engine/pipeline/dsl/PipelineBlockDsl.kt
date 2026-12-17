@@ -67,7 +67,48 @@ class PipelineDslContext {
      * `pipeline { ... }` 闭包内部委派作用域。
      */
     private class PipelineScope {
+        private var name: String? = null
+        private var description: String? = null
         private var agent: PipelineAgent? = null
+
+        /**
+         * 声明流水线名称，保存时覆盖基础配置并锁定不可修改。
+         *
+         * @param pipelineName 流水线名称
+         */
+        @Suppress("unused")
+        fun name(pipelineName: String) {
+            val trimmed = pipelineName.trim()
+            if (trimmed.isEmpty()) {
+                throw PipelineDslException(
+                    message = "Pipeline name must not be blank",
+                    messageTag = "pipeline.dsl.error.pipeline_name_blank",
+                )
+            }
+            if (name != null) {
+                throw PipelineDslException(
+                    message = "Duplicate 'name' declaration in pipeline",
+                    messageTag = "pipeline.dsl.error.pipeline_name_duplicate",
+                )
+            }
+            name = trimmed
+        }
+
+        /**
+         * 声明流水线描述，保存时覆盖基础配置并锁定不可修改。
+         *
+         * @param text 流水线描述
+         */
+        @Suppress("unused")
+        fun description(text: String) {
+            if (description != null) {
+                throw PipelineDslException(
+                    message = "Duplicate 'description' declaration in pipeline",
+                    messageTag = "pipeline.dsl.error.pipeline_description_duplicate",
+                )
+            }
+            description = text.trim()
+        }
 
         /**
          * 校验并提取 `agent { ... }` 块配置，拦截重复声明。
@@ -90,6 +131,11 @@ class PipelineDslContext {
          *
          * @return [PipelineDefinition]
          */
-        fun toDefinition(): PipelineDefinition = PipelineDefinition(agent = agent)
+        fun toDefinition(): PipelineDefinition =
+            PipelineDefinition(
+                name = name,
+                description = description,
+                agent = agent,
+            )
     }
 }

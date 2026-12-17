@@ -18,11 +18,13 @@ class PipelineDslTest {
     }
 
     @Test
-    fun `validateForSave extracts agent node name without side effects`() {
+    fun `validateForSave extracts pipeline name, description, and agent node name`() {
         val definition =
             pipelineDsl.validateForSave(
                 """
                 pipeline {
+                    name 'dsl-pipeline'
+                    description 'Declared in DSL'
                     agent {
                         name 'wsl'
                     }
@@ -31,7 +33,11 @@ class PipelineDslTest {
             )
 
         assertEquals(
-            PipelineDefinition(agent = PipelineAgent.Named(name = "wsl")),
+            PipelineDefinition(
+                name = "dsl-pipeline",
+                description = "Declared in DSL",
+                agent = PipelineAgent.Named(name = "wsl"),
+            ),
             definition,
         )
     }
@@ -43,6 +49,9 @@ class PipelineDslTest {
                 "def x = 1",
                 "pipeline {}\npipeline {}",
                 "pipeline('not-a-closure')",
+                "pipeline { name '' }",
+                "pipeline { name 'a'; name 'b' }",
+                "pipeline { description 'a'; description 'b' }",
                 "pipeline { agent('wsl') }",
                 "pipeline { agent {} }",
                 "pipeline { agent { name('') } }",
