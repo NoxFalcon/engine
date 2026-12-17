@@ -5,6 +5,7 @@ import com.mewrix.noxfalcon.engine.session.SessionManager
 import com.mewrix.noxfalcon.protocol.talon.v1.TalonFrame
 import com.mewrix.noxfalcon.protocol.talon.v1.executeShellResult
 import com.mewrix.noxfalcon.protocol.talon.v1.heartbeat
+import com.mewrix.noxfalcon.protocol.talon.v1.prepareWorkspaceResult
 import com.mewrix.noxfalcon.protocol.talon.v1.talonFrame
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -56,6 +57,9 @@ class TalonWebSocketTest {
 
     @Autowired
     lateinit var deviceHeartbeatMapper: DeviceHeartbeatMapper
+
+    @Autowired
+    lateinit var deviceWorkspaceManager: DeviceWorkspaceManager
 
     @Autowired
     lateinit var sessionManager: SessionManager
@@ -113,6 +117,7 @@ class TalonWebSocketTest {
 
         val ackFuture = CompletableFuture<ByteArray>()
         val shellRequestFuture = CompletableFuture<ByteArray>()
+        val prepareRequestFuture = CompletableFuture<ByteArray>()
         val binaryBuffer = ByteArrayOutputStream()
         val ws =
             client
@@ -136,8 +141,10 @@ class TalonWebSocketTest {
                                 binaryBuffer.reset()
                                 if (!ackFuture.isDone) {
                                     ackFuture.complete(frameBytes)
-                                } else {
+                                } else if (!shellRequestFuture.isDone) {
                                     shellRequestFuture.complete(frameBytes)
+                                } else {
+                                    prepareRequestFuture.complete(frameBytes)
                                 }
                             }
                             return super.onBinary(webSocket, data, last)
@@ -256,6 +263,27 @@ class TalonWebSocketTest {
         assertEquals(dispatched.taskId, tasksData[0]["taskId"].asString())
         assertEquals(DeviceTaskStatus.SUCCEEDED.name, tasksData[0]["status"].asString())
         assertEquals(0, tasksData[0]["exitCode"].asInt())
+
+        // 验证向在线设备下发 PrepareWorkspaceRequest 并接收 PrepareWorkspaceResult 回执
+        val prepareFuture = deviceWorkspaceManager.prepareWorkspace(publicKey, "pipe-e2e-1")
+        val prepareFrame = TalonFrame.parseFrom(prepareRequestFuture.get(3, TimeUnit.SECONDS))
+        assertTrue(prepareFrame.hasPrepareWorkspaceRequest())
+        assertEquals("pipe-e2e-1", prepareFrame.prepareWorkspaceRequest.pipelineId)
+
+        val prepareReply =
+            talonFrame {
+                protocolVersion = 1
+                id = prepareFrame.id
+                this.timestamp = Instant.now().epochSecond
+                prepareWorkspaceResult =
+                    prepareWorkspaceResult {
+                        requestId = prepareFrame.prepareWorkspaceRequest.requestId
+                        workspacePath = "/var/lib/talon/workspaces/pipe-e2e-1"
+                        error = ""
+                    }
+            }
+        ws.sendBinary(ByteBuffer.wrap(prepareReply.toByteArray()), true).join()
+        assertEquals("/var/lib/talon/workspaces/pipe-e2e-1", prepareFuture.get(3, TimeUnit.SECONDS))
 
         ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").join()
         // 等待服务端异步处理关闭帧并清理活跃连接表

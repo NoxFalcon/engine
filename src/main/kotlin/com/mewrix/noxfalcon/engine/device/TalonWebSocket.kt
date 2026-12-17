@@ -34,6 +34,21 @@ data class DeviceTaskCompletedEvent(
 )
 
 /**
+ * 设备工作目录预分配结果领域事件，用于通知 [DeviceWorkspaceManager] 完成异步等待。
+ *
+ * @property devicePublicKey 设备公钥标识
+ * @property requestId 预分配请求唯一标识
+ * @property workspacePath 分配后的工作目录路径
+ * @property error 失败时的英文错误描述
+ */
+data class PrepareWorkspaceResultEvent(
+    val devicePublicKey: String,
+    val requestId: String,
+    val workspacePath: String,
+    val error: String,
+)
+
+/**
  * 设备任务执行过程中的增量标准输出/错误流事件，用于内存直推给 SSE 订阅者。
  *
  * @property taskId 设备任务 ID
@@ -116,6 +131,7 @@ class TalonWebSocketHandler(
             TalonFrame.PayloadCase.HEARTBEAT -> handleHeartbeat(session, publicKey, frame)
             TalonFrame.PayloadCase.EXECUTE_SHELL_RESULT -> handleExecuteShellResult(publicKey, frame)
             TalonFrame.PayloadCase.EXECUTE_SHELL_OUTPUT_CHUNK -> handleExecuteShellOutputChunk(publicKey, frame)
+            TalonFrame.PayloadCase.PREPARE_WORKSPACE_RESULT -> handlePrepareWorkspaceResult(publicKey, frame)
             else -> log.debug("Ignored talon frame payload={} from device={}", frame.payloadCase, publicKey)
         }
     }
@@ -217,6 +233,27 @@ class TalonWebSocketHandler(
                 stream = stream,
                 data = chunk.data,
                 seq = chunk.seq,
+            ),
+        )
+    }
+
+    /**
+     * 转发设备回传的工作目录预分配结果事件，交由 [DeviceWorkspaceManager] 匹配对应请求。
+     *
+     * @param publicKey 设备唯一标识
+     * @param frame 接收到的预分配结果帧
+     */
+    private fun handlePrepareWorkspaceResult(
+        publicKey: String,
+        frame: TalonFrame,
+    ) {
+        val result = frame.prepareWorkspaceResult
+        eventPublisher.publishEvent(
+            PrepareWorkspaceResultEvent(
+                devicePublicKey = publicKey,
+                requestId = result.requestId,
+                workspacePath = result.workspacePath,
+                error = result.error,
             ),
         )
     }
