@@ -41,6 +41,16 @@
 
 首次启动会在 `<home>/secrets/admin-initial-password` 生成初始 `admin` 随机密码，并在控制台日志中输出文件路径。接口契约可通过 `GET /api/openapi.json` 获取（非 `prod` 环境可直接访问，`prod` 环境需携带 Bearer 令牌）。
 
+### 3. Docker 与 Docker Compose 启动
+
+```powershell
+# 构建并后台启动（数据持久化至命名卷 noxfalcon_data）
+docker compose up -d --build
+
+# 查看初始 admin 密码或运行日志
+docker compose logs -f engine
+```
+
 ## 延伸文档
 
 - [系统架构与模块拓扑](docs/architecture.md)
