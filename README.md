@@ -17,7 +17,8 @@
 - `account/`：单用户 `admin`（`id = 1`）初始化与 `AccountMapper`
 - `session/`：不透明随机 Bearer 令牌会话管理（`SessionManager` / `SessionMapper`）
 - `auth/`：`AuthFilter` 与登录、登出、凭据修改接口
-- `device/`：一次性注册码（`EnrollmentTokenManager`）、设备注册表（`DeviceRegistry`）、`DeviceController`、`TalonController`、`TalonWebSocketHandler`、`DeviceTaskDispatcher`、`DeviceMapper`、`DeviceEnrollmentTokenMapper`、`DeviceHeartbeatMapper`、`DeviceTaskMapper`、`TalonRequestFilter` 与 `TalonRequestVerifier`
+- `device/`：一次性注册码（`EnrollmentTokenManager`）、设备注册表（`DeviceRegistry`）、`DeviceController`、`TalonController`、`TalonWebSocketHandler`、`DeviceTaskDispatcher`、`DeviceWorkspaceManager`、`DeviceMapper`、`DeviceEnrollmentTokenMapper`、`DeviceHeartbeatMapper`、`DeviceTaskMapper`、`TalonRequestFilter` 与 `TalonRequestVerifier`
+- `pipeline/`：Groovy 流水线 DSL 解析与沙箱校验（`GroovyCompiler`、`PipelineDsl`、`PipelineBlockDsl`、`AgentDsl`、`TriggersDsl`、`TasksDsl`）、Jenkins 队列模型调度器（`PipelineScheduler`、`PipelineCronScheduler`）、运行/步骤日志持久化（`PipelineMapper`、`PipelineRunMapper`）与 `PipelineController`
 - `i18n/`：基于 `Accept-Language` 请求头的国际化消息解析（`en` / `zh_CN`）
 - `web/`：`ApiResponse`、`ApiErrorCode`、`ApiResponseFactory`、`ApiResponseStatusAdvice`、`GlobalExceptionHandler` 与 `WebCorsConfiguration`
 
@@ -26,7 +27,8 @@
 ### 1. 构建与校验
 
 ```powershell
-.\gradlew.bat spotlessCheck check --no-daemon
+.\gradlew.bat spotlessCheck test --no-daemon
+.\gradlew.bat bootJar -x test --no-daemon
 ```
 
 ### 2. 启动引擎
@@ -45,5 +47,6 @@
 - [数据模型与迁移规范](docs/data-model.md)
 - [认证与会话模块](docs/modules/auth.md)
 - [设备接入与安全模块](docs/modules/device.md)
+- [流水线编排与调度模块](docs/modules/pipeline.md)
 - [Web 响应与国际化模块](docs/modules/web.md)
 - [架构决策记录 ADR-0001](docs/adr/0001-architecture-and-storage.md)
