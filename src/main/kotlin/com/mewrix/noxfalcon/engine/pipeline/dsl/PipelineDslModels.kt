@@ -102,6 +102,14 @@ enum class PipelineDslSymbol(
         docTag = "pipeline.dsl.triggers.manual.doc",
         insertText = "manual()",
     ),
+    TRIGGER_CRON(
+        keyword = "cron",
+        kind = PipelineDslKind.DIRECTIVE,
+        scope = PipelineDslScope.TRIGGERS,
+        detail = "cron(expression)",
+        docTag = "pipeline.dsl.triggers.cron.doc",
+        insertText = $$"cron('${1:0 * * * *}')",
+    ),
     TASKS(
         keyword = "tasks",
         kind = PipelineDslKind.BLOCK,

@@ -536,6 +536,7 @@ class PipelineController(
     private fun PipelineTrigger.toTriggerId(): String =
         when (this) {
             PipelineTrigger.Manual -> "MANUAL"
+            is PipelineTrigger.Cron -> "CRON:$expression"
         }
 
     private fun PipelineRunSnapshot.toResponse(): PipelineRunResponse =

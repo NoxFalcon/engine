@@ -81,6 +81,9 @@ class PipelineDslTest {
                 "pipeline { name 'a'; agent { name 'a' }; agent { name 'b' } }",
                 "pipeline { name 'a'; triggers {} }",
                 "pipeline { name 'a'; triggers { manual(); manual() } }",
+                "pipeline { name 'a'; triggers { cron('') } }",
+                "pipeline { name 'a'; triggers { cron('not-a-cron') } }",
+                "pipeline { name 'a'; triggers { cron('0 * * * *'); cron('0 * * * *') } }",
                 "pipeline { name 'a'; triggers { manual() }; triggers { manual() } }",
                 "pipeline { name 'a'; tasks {} }",
                 "pipeline { name 'a'; tasks { task('') {} } }",
@@ -98,5 +101,38 @@ class PipelineDslTest {
                 "Should reject: $script",
             )
         }
+    }
+
+    @Test
+    fun `validateForSave extracts 5-field and 6-field cron triggers`() {
+        val fiveField =
+            pipelineDsl.validateForSave(
+                """
+                pipeline {
+                    name 'cron-5'
+                    triggers {
+                        manual()
+                        cron('*/5 * * * *')
+                    }
+                }
+                """.trimIndent(),
+            )
+        assertEquals(
+            listOf(PipelineTrigger.Manual, PipelineTrigger.Cron("*/5 * * * *")),
+            fiveField.triggers,
+        )
+
+        val sixField =
+            pipelineDsl.validateForSave(
+                """
+                pipeline {
+                    name 'cron-6'
+                    triggers {
+                        cron('0 */2 * * * *')
+                    }
+                }
+                """.trimIndent(),
+            )
+        assertEquals(listOf(PipelineTrigger.Cron("0 */2 * * * *")), sixField.triggers)
     }
 }

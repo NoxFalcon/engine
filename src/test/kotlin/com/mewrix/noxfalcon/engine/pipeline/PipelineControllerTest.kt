@@ -118,7 +118,19 @@ class PipelineControllerTest {
         val data = objectMapper.readTree(res.body())["data"]
         val labels = (0 until data.size()).map { data[it]["label"].asString() }
         assertEquals(
-            listOf("pipeline", "name", "description", "agent", "name", "triggers", "manual", "tasks", "task", "sh"),
+            listOf(
+                "pipeline",
+                "name",
+                "description",
+                "agent",
+                "name",
+                "triggers",
+                "manual",
+                "cron",
+                "tasks",
+                "task",
+                "sh",
+            ),
             labels,
         )
     }
