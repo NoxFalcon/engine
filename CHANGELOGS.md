@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - 新增 `pipelines` 表迁移、`PipelineMapper` 与 `PipelineController` 基础接口，支持 DSL 补全元信息查询（`GET /api/v1/pipelines/completions`）。
   - 基于 `GroovyCompiler` 严格白名单沙箱与双模式 Delegate（`check` / `runtime`），支持 `pipeline`、`name`、`description`、`env`、`agent { name '...' }`、`triggers { manual(); cron('...') }`、`tasks { task('...') { env; timeout; sh } }` 及国际化校验错误提示。
 - **调度器与运行持久化**：
-  - 新增 `PipelineSandboxRuntime` 与 Jenkins 队列模型 `PipelineScheduler`，支持离线节点排队等待、节点上线自动调度、排队超时取消、以及服务启动时遗留运行记录收敛（`recoverIncompleteRuns`）。
+  - 新增 `PipelineSandboxRuntime` 与非阻塞队列调度器 `PipelineScheduler`，支持离线节点排队等待、节点上线自动调度、排队超时取消、以及服务启动时遗留运行记录收敛（`recoverIncompleteRuns`）。
   - 新增 `pipeline_runs` 与 `pipeline_task_runs` 表迁移及 `PipelineRunMapper`，持久化运行快照与步骤级 `stdout` / `stderr` / `exitCode`。
   - 新增 `PipelineCronScheduler`，支持 5 段标准 Unix 与 6 段 Spring Cron 表达式自动定时触发。
   - 新增运行取消接口（`POST /api/v1/pipelines/runs/{runId}/cancel`）与跨流水线全局最近运行查询接口（`GET /api/v1/pipelines/runs`）。

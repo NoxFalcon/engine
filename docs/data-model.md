@@ -80,45 +80,49 @@
 | `created_at` | `INTEGER` | `NOT NULL` | 创建时间（Unix 秒） |
 | `finished_at` | `INTEGER` | — | 完成时间（Unix 秒） |
 
-### `workflows`（节点式工作流定义）
+### `pipelines`（Groovy DSL 流水线定义）
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
-| `id` | `TEXT` | `PRIMARY KEY` | 工作流唯一标识（UUID） |
-| `name` | `TEXT` | `NOT NULL` | 工作流名称 |
-| `description` | `TEXT` | — | 工作流描述 |
-| `nodes_json` | `TEXT` | `NOT NULL` | 节点数组 JSON（含节点类型、坐标、参数与禁用标记） |
-| `edges_json` | `TEXT` | `NOT NULL` | 有向边数组 JSON（`source` / `target` 及端口标识） |
-| `active` | `INTEGER` | `NOT NULL DEFAULT 1` | 全局启停状态（`1` 启用 / `0` 停用，停用时不调度定时触发器） |
+| `id` | `TEXT` | `PRIMARY KEY` | 流水线唯一标识（UUID） |
+| `name` | `TEXT` | `NOT NULL` | 流水线名称（保存时从脚本 `pipeline { name '...' }` 解析覆盖） |
+| `description` | `TEXT` | `NOT NULL DEFAULT ''` | 流水线描述（保存时从脚本 `description '...'` 解析覆盖） |
+| `script` | `TEXT` | `NOT NULL` | Groovy 流水线脚本文本 |
 | `created_at` | `INTEGER` | `NOT NULL` | 创建时间（Unix 秒） |
 | `updated_at` | `INTEGER` | `NOT NULL` | 最近更新时间（Unix 秒） |
 
-### `workflow_runs`（工作流运行记录）
+### `pipeline_runs`（流水线运行记录）
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
 | `run_id` | `TEXT` | `PRIMARY KEY` | 运行实例唯一标识（UUID） |
-| `workflow_id` | `TEXT` | `NOT NULL` / FK `workflows(id) ON DELETE CASCADE` | 所属工作流 ID（删除工作流时级联清理） |
-| `run_number` | `INTEGER` | — | 工作流内递增运行序号（`1, 2, ...`） |
-| `run_name` | `TEXT` | — | 单次运行名称（未指定时默认 `#<run_number>`） |
-| `status` | `TEXT` | `NOT NULL` | 运行状态（`RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED`） |
-| `error` | `TEXT` | — | 失败摘要信息 |
-| `started_at` | `INTEGER` | `NOT NULL` | 开始时间（Unix 秒） |
+| `pipeline_id` | `TEXT` | `NOT NULL` | 所属流水线 ID（索引 `idx_pipeline_runs_pipeline_queued`） |
+| `status` | `TEXT` | `NOT NULL` | 运行状态（`QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED` / `TIMED_OUT` / `CANCELLED`） |
+| `device_public_key` | `TEXT` | — | 匹配到的目标节点 Ed25519 公钥 |
+| `workspace_path` | `TEXT` | — | 节点侧预分配工作目录路径 |
+| `error_message` | `TEXT` | — | 排队等待提示或失败/取消原因 |
+| `duration_ms` | `INTEGER` | — | 总执行耗时（毫秒） |
+| `queued_at` | `INTEGER` | `NOT NULL` | 入队时间（Unix 秒） |
+| `started_at` | `INTEGER` | — | 开始执行时间（Unix 秒） |
 | `finished_at` | `INTEGER` | — | 完成时间（Unix 秒） |
 
-### `workflow_node_runs`（工作流节点执行明细）
+### `pipeline_task_runs`（流水线任务步骤执行日志）
 
 | 字段 | 类型 | 约束 | 说明 |
 | --- | --- | --- | --- |
-| `run_id` | `TEXT` | `NOT NULL` / FK `workflow_runs(run_id) ON DELETE CASCADE` | 所属运行实例 ID（与 `node_id` 组成复合主键） |
-| `node_id` | `TEXT` | `NOT NULL` | 画布节点 ID |
-| `node_type` | `TEXT` | `NOT NULL` | 节点类型（如 `trigger.manual`、`device.shell`） |
-| `task_id` | `TEXT` | 索引 `idx_workflow_node_runs_task_id` | 关联的 `device_tasks.task_id`（设备执行类节点） |
-| `status` | `TEXT` | `NOT NULL` | 节点状态（`PENDING` / `RUNNING` / `SUCCEEDED` / `FAILED` / `SKIPPED`） |
-| `output_json` | `TEXT` | — | 节点输出 JSON（如 `exitCode`、`stdout`、`stderr`） |
-| `error` | `TEXT` | — | 节点执行错误信息 |
-| `started_at` | `INTEGER` | — | 节点开始时间（Unix 秒） |
-| `finished_at` | `INTEGER` | — | 节点完成时间（Unix 秒） |
+| `id` | `TEXT` | `PRIMARY KEY` | 步骤执行记录唯一标识（UUID） |
+| `run_id` | `TEXT` | `NOT NULL` / FK `pipeline_runs(run_id) ON DELETE CASCADE` | 所属运行实例 ID（索引 `idx_pipeline_task_runs_run`） |
+| `task_name` | `TEXT` | `NOT NULL` | `task('...')` 声明的任务名称 |
+| `step_index` | `INTEGER` | `NOT NULL` | 运行内步骤序号（从 `1` 开始递增） |
+| `script` | `TEXT` | `NOT NULL` | 用户声明的原始 `sh` 脚本文本 |
+| `device_task_id` | `TEXT` | — | 关联下发至设备的 `device_tasks.task_id` |
+| `status` | `TEXT` | `NOT NULL` | 步骤状态（`RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED`） |
+| `exit_code` | `INTEGER` | — | 进程退出码 |
+| `stdout` | `TEXT` | — | 标准输出（运行中由调度器实时叠加内存增量输出） |
+| `stderr` | `TEXT` | — | 标准错误输出 |
+| `error_message` | `TEXT` | — | 步骤错误描述 |
+| `started_at` | `INTEGER` | `NOT NULL` | 开始时间（Unix 秒） |
+| `finished_at` | `INTEGER` | — | 完成时间（Unix 秒） |
 
 ## 4. Flyway 迁移命名约定
 

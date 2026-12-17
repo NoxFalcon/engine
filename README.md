@@ -18,7 +18,7 @@
 - `session/`：不透明随机 Bearer 令牌会话管理（`SessionManager` / `SessionMapper`）
 - `auth/`：`AuthFilter` 与登录、登出、凭据修改接口
 - `device/`：一次性注册码（`EnrollmentTokenManager`）、设备注册表（`DeviceRegistry`）、`DeviceController`、`TalonController`、`TalonWebSocketHandler`、`DeviceTaskDispatcher`、`DeviceWorkspaceManager`、`DeviceMapper`、`DeviceEnrollmentTokenMapper`、`DeviceHeartbeatMapper`、`DeviceTaskMapper`、`TalonRequestFilter` 与 `TalonRequestVerifier`
-- `pipeline/`：Groovy 流水线 DSL 解析与沙箱校验（`GroovyCompiler`、`PipelineDsl`、`PipelineBlockDsl`、`AgentDsl`、`TriggersDsl`、`TasksDsl`）、Jenkins 队列模型调度器（`PipelineScheduler`、`PipelineCronScheduler`）、运行/步骤日志持久化（`PipelineMapper`、`PipelineRunMapper`）与 `PipelineController`
+- `pipeline/`：Groovy 流水线 DSL 解析与沙箱校验（`GroovyCompiler`、`PipelineDsl`、`PipelineBlockDsl`、`AgentDsl`、`TriggersDsl`、`TasksDsl`）、非阻塞队列调度器（`PipelineScheduler`、`PipelineCronScheduler`）、运行/步骤日志持久化（`PipelineMapper`、`PipelineRunMapper`）与 `PipelineController`
 - `i18n/`：基于 `Accept-Language` 请求头的国际化消息解析（`en` / `zh_CN`）
 - `web/`：`ApiResponse`、`ApiErrorCode`、`ApiResponseFactory`、`ApiResponseStatusAdvice`、`GlobalExceptionHandler` 与 `WebCorsConfiguration`
 
