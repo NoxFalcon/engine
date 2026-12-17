@@ -38,7 +38,9 @@ enum class PipelineErrorCode(
 ) : ApiErrorCode {
     INVALID_PIPELINE_REQUEST(HttpStatus.BAD_REQUEST, "pipeline.invalid_request"),
     INVALID_PIPELINE_SCRIPT(HttpStatus.BAD_REQUEST, "pipeline.invalid_script"),
+    MANUAL_TRIGGER_NOT_ENABLED(HttpStatus.BAD_REQUEST, "pipeline.manual_trigger_not_enabled"),
     PIPELINE_NOT_FOUND(HttpStatus.NOT_FOUND, "pipeline.not_found"),
+    PIPELINE_RUN_NOT_FOUND(HttpStatus.NOT_FOUND, "pipeline.run_not_found"),
     ;
 
     override val code: String
@@ -112,6 +114,44 @@ data class PipelineDslCompletion(
 )
 
 /**
+ * 流水线单次运行状态响应载荷（内存态）。
+ *
+ * @property runId 运行唯一标识
+ * @property pipelineId 所属流水线 ID
+ * @property status 当前运行状态
+ * @property devicePublicKey 匹配到的目标设备公钥
+ * @property workspacePath 预分配后的节点工作目录路径
+ * @property errorMessage 错误描述或等待提示
+ * @property durationMs 执行耗时（毫秒）
+ * @property queuedAt 入队时间（Unix 秒）
+ * @property startedAt 开始执行时间（Unix 秒）
+ * @property finishedAt 完成时间（Unix 秒）
+ */
+@Schema(description = "流水线运行记录响应数据")
+data class PipelineRunResponse(
+    @field:Schema(description = "运行唯一标识")
+    val runId: String,
+    @field:Schema(description = "所属流水线 ID")
+    val pipelineId: String,
+    @field:Schema(description = "当前运行状态", example = "QUEUED")
+    val status: String,
+    @field:Schema(description = "匹配到的目标设备公钥")
+    val devicePublicKey: String? = null,
+    @field:Schema(description = "预分配后的节点工作目录路径")
+    val workspacePath: String? = null,
+    @field:Schema(description = "错误描述或等待提示")
+    val errorMessage: String? = null,
+    @field:Schema(description = "执行耗时（毫秒）")
+    val durationMs: Long? = null,
+    @field:Schema(description = "入队时间（Unix 秒）")
+    val queuedAt: Long,
+    @field:Schema(description = "开始执行时间（Unix 秒）")
+    val startedAt: Long? = null,
+    @field:Schema(description = "完成时间（Unix 秒）")
+    val finishedAt: Long? = null,
+)
+
+/**
  * 流水线 CRUD 与 DSL 补全接口控制器，保存时执行白名单沙箱与 AST 结构校验。
  */
 @Tag(name = "Pipeline", description = "流水线管理接口")
@@ -120,6 +160,7 @@ data class PipelineDslCompletion(
 class PipelineController(
     private val pipelineMapper: PipelineMapper,
     private val pipelineDsl: PipelineDsl,
+    private val pipelineScheduler: PipelineScheduler,
     private val responseFactory: ApiResponseFactory,
     private val i18n: I18n,
 ) {
@@ -299,6 +340,77 @@ class PipelineController(
     }
 
     /**
+     * 手动触发指定流水线执行并入队调度（内存态）。
+     *
+     * @param id 流水线唯一标识
+     * @return 新建的内存态运行快照（HTTP 201）
+     */
+    @Operation(
+        summary = "手动触发流水线运行",
+        description = "需要管理员 Bearer 令牌鉴权；校验脚本已声明 triggers { manual() } 后入队调度（内存态）。",
+        security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
+    )
+    @PostMapping("/{id}/runs")
+    fun triggerManualRun(
+        @Parameter(description = "流水线唯一标识")
+        @PathVariable id: String,
+    ): ApiResponse<PipelineRunResponse> {
+        val record =
+            pipelineMapper.findById(id)
+                ?: return responseFactory.error(PipelineErrorCode.PIPELINE_NOT_FOUND)
+        val definition = pipelineDsl.validateForSave(record.script)
+        if (PipelineTrigger.Manual !in definition.triggers) {
+            return responseFactory.error(PipelineErrorCode.MANUAL_TRIGGER_NOT_ENABLED)
+        }
+        val handle = pipelineScheduler.enqueue(pipelineId = record.id, script = record.script)
+        val snapshot = pipelineScheduler.getRun(handle.runId)!!
+        return responseFactory.created(snapshot.toResponse())
+    }
+
+    /**
+     * 查询指定流水线的内存态运行记录列表（按提交顺序倒序）。
+     *
+     * @param id 流水线唯一标识
+     * @return 运行记录列表
+     */
+    @Operation(
+        summary = "查询流水线运行列表",
+        description = "需要管理员 Bearer 令牌鉴权；返回指定流水线当前的内存态运行记录。",
+        security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
+    )
+    @GetMapping("/{id}/runs")
+    fun listPipelineRuns(
+        @Parameter(description = "流水线唯一标识")
+        @PathVariable id: String,
+    ): ApiResponse<List<PipelineRunResponse>> {
+        pipelineMapper.findById(id)
+            ?: return responseFactory.error(PipelineErrorCode.PIPELINE_NOT_FOUND)
+        return responseFactory.ok(pipelineScheduler.listRuns(id).map { it.toResponse() })
+    }
+
+    /**
+     * 按运行 ID 查询单次内存态运行状态。
+     *
+     * @param runId 运行唯一标识
+     * @return 运行状态详情，不存在时返回 404
+     */
+    @Operation(
+        summary = "查询单次运行状态",
+        description = "需要管理员 Bearer 令牌鉴权；按 runId 查询内存态运行快照。",
+        security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
+    )
+    @GetMapping("/runs/{runId}")
+    fun getPipelineRun(
+        @Parameter(description = "运行唯一标识")
+        @PathVariable runId: String,
+    ): ApiResponse<PipelineRunResponse> {
+        val snapshot =
+            pipelineScheduler.getRun(runId)
+                ?: return responseFactory.error(PipelineErrorCode.PIPELINE_RUN_NOT_FOUND)
+        return responseFactory.ok(snapshot.toResponse())
+    }
+
+    /**
      * 校验脚本文本并从脚本 `pipeline` 块解析流水线名称、描述与触发器配置。
      *
      * @param request 流水线保存请求体
@@ -353,6 +465,20 @@ class PipelineController(
         when (this) {
             PipelineTrigger.Manual -> "MANUAL"
         }
+
+    private fun PipelineRunSnapshot.toResponse(): PipelineRunResponse =
+        PipelineRunResponse(
+            runId = runId,
+            pipelineId = pipelineId,
+            status = status.name,
+            devicePublicKey = devicePublicKey,
+            workspacePath = workspacePath,
+            errorMessage = errorMessage,
+            durationMs = durationMs,
+            queuedAt = queuedAt,
+            startedAt = startedAt,
+            finishedAt = finishedAt,
+        )
 
     private data class ResolvedSavePayload(
         val name: String,

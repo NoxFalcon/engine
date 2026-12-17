@@ -207,6 +207,76 @@ class PipelineControllerTest {
         assertEquals(400, res.statusCode())
     }
 
+    @Test
+    fun `triggers manual pipeline run in memory and queries status`() {
+        val token = loginAsAdmin()
+        val baseUri = "http://localhost:$port/api/v1/pipelines"
+
+        // 未配置 triggers { manual() } 时禁止手动触发
+        val noManualCreate =
+            sendJson(
+                method = "POST",
+                uri = URI.create(baseUri),
+                token = token,
+                body = mapOf("script" to "pipeline { name 'no-manual' }"),
+            )
+        assertEquals(201, noManualCreate.statusCode())
+        val noManualId = objectMapper.readTree(noManualCreate.body())["data"]["id"].asString()
+
+        val blockedTrigger = sendPost(URI.create("$baseUri/$noManualId/runs"), token)
+        assertEquals(400, blockedTrigger.statusCode())
+        assertEquals("MANUAL_TRIGGER_NOT_ENABLED", objectMapper.readTree(blockedTrigger.body())["code"].asString())
+
+        // 配置了 triggers { manual() } 的流水线可入队并完成执行
+        val manualCreate =
+            sendJson(
+                method = "POST",
+                uri = URI.create(baseUri),
+                token = token,
+                body = mapOf("script" to "pipeline { name 'with-manual'; triggers { manual() } }"),
+            )
+        assertEquals(201, manualCreate.statusCode())
+        val manualId = objectMapper.readTree(manualCreate.body())["data"]["id"].asString()
+
+        val triggerRes = sendPost(URI.create("$baseUri/$manualId/runs"), token)
+        assertEquals(201, triggerRes.statusCode())
+        val runId = objectMapper.readTree(triggerRes.body())["data"]["runId"].asString()
+
+        val deadline = System.currentTimeMillis() + 3000
+        var finalStatus = ""
+        while (System.currentTimeMillis() < deadline) {
+            val runRes = sendGet(URI.create("$baseUri/runs/$runId"), token)
+            assertEquals(200, runRes.statusCode())
+            finalStatus = objectMapper.readTree(runRes.body())["data"]["status"].asString()
+            if (finalStatus == "SUCCEEDED" || finalStatus == "FAILED") {
+                break
+            }
+            Thread.sleep(20)
+        }
+        assertEquals("SUCCEEDED", finalStatus)
+
+        val listRunsRes = sendGet(URI.create("$baseUri/$manualId/runs"), token)
+        assertEquals(200, listRunsRes.statusCode())
+        val runsData = objectMapper.readTree(listRunsRes.body())["data"]
+        assertEquals(1, runsData.size())
+        assertEquals(runId, runsData[0]["runId"].asString())
+
+        assertEquals(404, sendGet(URI.create("$baseUri/runs/missing-run"), token).statusCode())
+    }
+
+    private fun sendPost(
+        uri: URI,
+        token: String,
+    ): HttpResponse<String> =
+        client.send(
+            HttpRequest
+                .newBuilder(uri)
+                .header("Authorization", "Bearer $token")
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .build(),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+
     private fun loginAsAdmin(): String {
         val secretFile =
             tempHome

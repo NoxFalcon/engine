@@ -121,6 +121,10 @@ class PipelineScheduler(
     private val wakeCondition = queueLock.newCondition()
     private val pendingQueue = ArrayList<QueuedRun>()
     private val runs = ConcurrentHashMap<String, PipelineRunSnapshot>()
+    private val sequenceOrder = ConcurrentHashMap<String, Long>()
+    private val nextSequence =
+        java.util.concurrent.atomic
+            .AtomicLong(0)
     private val concurrencySlots = Semaphore(maxConcurrentRuns)
     private val lifecycleRunning = AtomicBoolean(false)
 
@@ -153,6 +157,7 @@ class PipelineScheduler(
 
         val runId = UUID.randomUUID().toString()
         val now = Instant.now().epochSecond
+        sequenceOrder[runId] = nextSequence.incrementAndGet()
         runs[runId] =
             PipelineRunSnapshot(
                 runId = runId,
@@ -212,6 +217,17 @@ class PipelineScheduler(
      * @return 运行快照，不存在时返回 `null`
      */
     fun getRun(runId: String): PipelineRunSnapshot? = runs[runId]
+
+    /**
+     * 按提交顺序倒序查询指定流水线的内存态运行快照列表。
+     *
+     * @param pipelineId 流水线唯一标识
+     * @return 运行快照列表
+     */
+    fun listRuns(pipelineId: String): List<PipelineRunSnapshot> =
+        runs.values
+            .filter { it.pipelineId == pipelineId }
+            .sortedByDescending { sequenceOrder[it.runId] ?: 0L }
 
     /**
      * 启动后台虚拟线程调度循环。
