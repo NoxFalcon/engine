@@ -44,8 +44,13 @@
 ### 3. Docker 与 Docker Compose 启动
 
 ```powershell
-# 构建并后台启动（数据持久化至命名卷 noxfalcon_data）
-docker compose up -d --build
+# 方式 A：下载 Release 独立镜像包导入后启动（仅需 docker-compose.yml）
+docker load -i engine-docker-image.tar.gz
+docker compose up -d
+
+# 方式 B：基于仓库内 Dockerfile 本地构建镜像
+docker build -t ghcr.io/noxfalcon/engine:latest .
+docker compose up -d
 
 # 查看初始 admin 密码或运行日志
 docker compose logs -f engine

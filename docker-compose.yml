@@ -1,8 +1,5 @@
 services:
   engine:
-    build:
-      context: .
-      dockerfile: Dockerfile
     image: ghcr.io/noxfalcon/engine:latest
     container_name: noxfalcon-engine
     restart: unless-stopped

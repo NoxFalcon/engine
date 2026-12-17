@@ -127,19 +127,40 @@ jobs:
             type=semver,pattern={{version}}
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/release' || startsWith(github.ref, 'refs/tags/v') }}
 
-      - name: Build and push Docker image
+      - name: Build Docker image
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: ${{ github.ref == 'refs/heads/release' || startsWith(github.ref, 'refs/tags/v') }}
-          tags: ${{ steps.meta.outputs.tags }}
+          load: true
+          push: false
+          tags: |
+            ghcr.io/noxfalcon/engine:latest
+            ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Export standalone Docker image tarball
+        run: |
+          mkdir -p dist
+          docker save "ghcr.io/noxfalcon/engine:latest" | gzip > dist/engine-docker-image.tar.gz
+
+      - name: Upload Docker image tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-docker-image
+          path: dist/engine-docker-image.tar.gz
+
+      - name: Push Docker image to GHCR
+        if: github.ref == 'refs/heads/release' || startsWith(github.ref, 'refs/tags/v')
+        run: |
+          for tag in $(echo "${{ steps.meta.outputs.tags }}" | tr '\n' ' '); do
+            docker push "$tag"
+          done
+
   release:
     name: Publish GitHub Release
-    needs: package
+    needs: [package, docker]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -152,8 +173,14 @@ jobs:
           name: engine-jar
           path: dist
 
+      - name: Download Docker image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: engine-docker-image
+          path: dist
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.jar
+          files: dist/*
           generate_release_notes: true
