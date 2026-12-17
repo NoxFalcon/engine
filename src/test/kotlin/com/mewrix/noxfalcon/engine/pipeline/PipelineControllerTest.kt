@@ -86,6 +86,9 @@ class PipelineControllerTest {
                                 agent {
                                     name 'wsl'
                                 }
+                                triggers {
+                                    manual()
+                                }
                             }
                             """.trimIndent(),
                     ),
@@ -96,6 +99,8 @@ class PipelineControllerTest {
         assertEquals("DSL description", updatedData["description"].asString())
         assertEquals(true, updatedData["nameLocked"].asBoolean())
         assertEquals(true, updatedData["descriptionLocked"].asBoolean())
+        assertEquals(1, updatedData["triggers"].size())
+        assertEquals("MANUAL", updatedData["triggers"][0].asString())
 
         // 删除后查询返回 404
         val deleteRes =
@@ -119,7 +124,7 @@ class PipelineControllerTest {
 
         val data = objectMapper.readTree(res.body())["data"]
         val labels = (0 until data.size()).map { data[it]["label"].asString() }
-        assertEquals(listOf("pipeline", "name", "description", "agent", "name"), labels)
+        assertEquals(listOf("pipeline", "name", "description", "agent", "name", "triggers", "manual"), labels)
     }
 
     @Test

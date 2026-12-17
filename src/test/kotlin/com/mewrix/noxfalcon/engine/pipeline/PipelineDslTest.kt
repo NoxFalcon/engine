@@ -3,6 +3,7 @@ package com.mewrix.noxfalcon.engine.pipeline
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineAgent
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDefinition
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDslException
+import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineTrigger
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -28,6 +29,9 @@ class PipelineDslTest {
                     agent {
                         name 'wsl'
                     }
+                    triggers {
+                        manual()
+                    }
                 }
                 """.trimIndent(),
             )
@@ -37,6 +41,7 @@ class PipelineDslTest {
                 name = "dsl-pipeline",
                 description = "Declared in DSL",
                 agent = PipelineAgent.Named(name = "wsl"),
+                triggers = listOf(PipelineTrigger.Manual),
             ),
             definition,
         )
@@ -59,6 +64,9 @@ class PipelineDslTest {
                 "pipeline { agent { name 'a'; name 'b' } }",
                 "pipeline { agent { label 'a' } }",
                 "pipeline { agent { name 'a' }; agent { name 'b' } }",
+                "pipeline { triggers {} }",
+                "pipeline { triggers { manual(); manual() } }",
+                "pipeline { triggers { manual() }; triggers { manual() } }",
                 "pipeline { while (true) {} }",
             )
 

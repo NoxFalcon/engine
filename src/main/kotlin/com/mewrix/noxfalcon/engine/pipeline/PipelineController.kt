@@ -4,6 +4,7 @@ import com.mewrix.noxfalcon.engine.i18n.I18n
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDefinition
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDslException
 import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDslSymbol
+import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineTrigger
 import com.mewrix.noxfalcon.engine.web.ApiErrorCode
 import com.mewrix.noxfalcon.engine.web.ApiResponse
 import com.mewrix.noxfalcon.engine.web.ApiResponseFactory
@@ -70,6 +71,7 @@ data class SavePipelineRequest(
  * @property script Groovy 流水线脚本文本
  * @property nameLocked 名称是否由脚本声明并锁定不可在表单修改
  * @property descriptionLocked 描述是否由脚本声明并锁定不可在表单修改
+ * @property triggers 从脚本解析得到的触发方式列表
  * @property createdAt 创建时间（Unix 秒）
  * @property updatedAt 最后更新时间（Unix 秒）
  */
@@ -87,6 +89,8 @@ data class PipelineResponse(
     val nameLocked: Boolean = false,
     @field:Schema(description = "描述是否由脚本接管并锁定")
     val descriptionLocked: Boolean = false,
+    @field:Schema(description = "从脚本解析得到的触发方式列表")
+    val triggers: List<String> = emptyList(),
     @field:Schema(description = "创建时间（Unix 秒）", example = "1797427012")
     val createdAt: Long,
     @field:Schema(description = "最后更新时间（Unix 秒）", example = "1797427012")
@@ -98,7 +102,7 @@ data class PipelineResponse(
  *
  * @property label 补全关键字名称
  * @property kind 补全类别（`block` / `directive`）
- * @property scope 适用作用域（`top_level` / `pipeline` / `agent`）
+ * @property scope 适用作用域（`top_level` / `pipeline` / `agent` / `triggers`）
  * @property detail 简明签名提示
  * @property documentation 本地化说明文本
  * @property insertText CodeMirror 片段插入模板
@@ -209,6 +213,7 @@ class PipelineController(
                 script = request.script,
                 nameLocked = resolved.nameLocked,
                 descriptionLocked = resolved.descriptionLocked,
+                triggers = resolved.triggers,
                 createdAt = now,
                 updatedAt = now,
             ),
@@ -280,6 +285,7 @@ class PipelineController(
                 script = request.script,
                 nameLocked = resolved.nameLocked,
                 descriptionLocked = resolved.descriptionLocked,
+                triggers = resolved.triggers,
                 createdAt = existing.createdAt,
                 updatedAt = now,
             ),
@@ -349,6 +355,7 @@ class PipelineController(
             description = effectiveDescription,
             nameLocked = definition.name != null,
             descriptionLocked = definition.description != null,
+            triggers = definition.triggers.map { it.toTriggerId() },
         ) to null
     }
 
@@ -361,15 +368,22 @@ class PipelineController(
             script = script,
             nameLocked = definition?.name != null,
             descriptionLocked = definition?.description != null,
+            triggers = definition?.triggers?.map { it.toTriggerId() }.orEmpty(),
             createdAt = createdAt,
             updatedAt = updatedAt,
         )
     }
+
+    private fun PipelineTrigger.toTriggerId(): String =
+        when (this) {
+            PipelineTrigger.Manual -> "MANUAL"
+        }
 
     private data class ResolvedSavePayload(
         val name: String,
         val description: String,
         val nameLocked: Boolean,
         val descriptionLocked: Boolean,
+        val triggers: List<String>,
     )
 }

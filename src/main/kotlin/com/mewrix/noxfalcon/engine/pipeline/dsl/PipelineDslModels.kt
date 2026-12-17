@@ -11,6 +11,7 @@ enum class PipelineDslScope(
     TOP_LEVEL("top_level"),
     PIPELINE("pipeline"),
     AGENT("agent"),
+    TRIGGERS("triggers"),
 }
 
 /**
@@ -83,6 +84,22 @@ enum class PipelineDslSymbol(
         docTag = "pipeline.dsl.agent.name.doc",
         insertText = $$"name '${1:node-name}'",
     ),
+    TRIGGERS(
+        keyword = "triggers",
+        kind = PipelineDslKind.BLOCK,
+        scope = PipelineDslScope.PIPELINE,
+        detail = "triggers { ... }",
+        docTag = "pipeline.dsl.triggers.doc",
+        insertText = $$"triggers {\n  manual()\n}",
+    ),
+    TRIGGER_MANUAL(
+        keyword = "manual",
+        kind = PipelineDslKind.DIRECTIVE,
+        scope = PipelineDslScope.TRIGGERS,
+        detail = "manual()",
+        docTag = "pipeline.dsl.triggers.manual.doc",
+        insertText = "manual()",
+    ),
 }
 
 /**
@@ -106,9 +123,11 @@ class PipelineDslException(
  * @property name 脚本中声明的流水线名称（未声明时为 `null`）
  * @property description 脚本中声明的流水线描述（未声明时为 `null`）
  * @property agent 执行节点选择器（未声明时为 `null`）
+ * @property triggers 已声明的触发器列表
  */
 data class PipelineDefinition(
     val name: String? = null,
     val description: String? = null,
     val agent: PipelineAgent? = null,
+    val triggers: List<PipelineTrigger> = emptyList(),
 )
