@@ -37,7 +37,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run Spotless check and tests
-        run: ./gradlew spotlessCheck test --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew spotlessCheck test --no-daemon
 
       - name: Upload test report on failure
         if: failure()
@@ -73,7 +75,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build executable JAR
-        run: ./gradlew bootJar -x test --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew bootJar -x test --no-daemon
 
       - name: Upload JAR artifact
         uses: actions/upload-artifact@v4
