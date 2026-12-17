@@ -1,32 +1,26 @@
 package com.mewrix.noxfalcon.engine.pipeline
 
-import org.junit.jupiter.api.Assertions.assertDoesNotThrow
+import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineAgent
+import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDefinition
+import com.mewrix.noxfalcon.engine.pipeline.dsl.PipelineDslException
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class PipelineDslTest {
-    private val pipelineDsl = PipelineDsl(GroovyCompiler())
+    private val runtime = GroovyRuntime(GroovyCompiler())
+    private val pipelineDsl = PipelineDsl(runtime)
 
-    @Test
-    fun `accepts single pipeline shell block without executing it`() {
-        assertDoesNotThrow {
-            pipelineDsl.validateShell(
-                """
-                pipeline {
-                    while (true) {
-                        // 验证阶段仅做 AST 静态校验，不会执行该死循环
-                    }
-                }
-                """.trimIndent(),
-            )
-        }
+    @AfterEach
+    fun tearDown() {
+        runtime.destroy()
     }
 
     @Test
-    fun `parses agent block with node name`() {
+    fun `validateForSave extracts agent node name without side effects`() {
         val definition =
-            pipelineDsl.parse(
+            pipelineDsl.validateForSave(
                 """
                 pipeline {
                     agent {
@@ -43,12 +37,11 @@ class PipelineDslTest {
     }
 
     @Test
-    fun `rejects invalid agent and extra top-level statements`() {
+    fun `validateForSave rejects invalid agent, missing pipeline, and infinite loops`() {
         val invalidScripts =
             listOf(
                 "def x = 1",
                 "pipeline {}\npipeline {}",
-                "while (true) {}\npipeline {}",
                 "pipeline('not-a-closure')",
                 "pipeline { agent('wsl') }",
                 "pipeline { agent {} }",
@@ -57,10 +50,15 @@ class PipelineDslTest {
                 "pipeline { agent { name 'a'; name 'b' } }",
                 "pipeline { agent { label 'a' } }",
                 "pipeline { agent { name 'a' }; agent { name 'b' } }",
+                "pipeline { while (true) {} }",
             )
 
         for (script in invalidScripts) {
-            assertThrows(PipelineDslException::class.java, { pipelineDsl.parse(script) }, "Should reject: $script")
+            assertThrows(
+                PipelineDslException::class.java,
+                { pipelineDsl.validateForSave(script) },
+                "Should reject: $script",
+            )
         }
     }
 }
