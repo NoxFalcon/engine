@@ -52,7 +52,10 @@ docker compose up -d
 docker build -t ghcr.io/noxfalcon/engine:latest .
 docker compose up -d
 
-# 查看初始 admin 密码或运行日志
+# 查看初始 admin 密码
+docker compose exec engine cat /data/noxfalcon/secrets/admin-initial-password
+
+# 查看运行日志
 docker compose logs -f engine
 ```
 
