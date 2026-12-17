@@ -43,6 +43,6 @@ class GroovyRuntime(
      * 应用关闭时释放虚拟线程执行器资源。
      */
     override fun destroy() {
-        executor.close()
+        executor.shutdownNow()
     }
 }
