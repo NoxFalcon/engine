@@ -186,6 +186,25 @@ interface PipelineRunMapper {
     ): List<PipelineRunRecord>
 
     /**
+     * 跨流水线按入队时间倒序查询最近运行记录。
+     *
+     * @param limit 最大返回条数
+     * @return 最近运行记录列表
+     */
+    @Select(
+        """
+        SELECT run_id, pipeline_id, status, device_public_key, workspace_path,
+               error_message, duration_ms, queued_at, started_at, finished_at
+        FROM pipeline_runs
+        ORDER BY queued_at DESC, rowid DESC
+        LIMIT #{limit}
+        """,
+    )
+    fun listRecentRuns(
+        @Param("limit") limit: Int,
+    ): List<PipelineRunRecord>
+
+    /**
      * 服务启动时收敛遗留的未完成流水线运行记录。
      *
      * @param error 收敛错误说明

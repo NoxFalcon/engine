@@ -304,6 +304,13 @@ class PipelineControllerTest {
         val cancelRes = sendPost(URI.create("$baseUri/runs/$queuedRunId/cancel"), token)
         assertEquals(200, cancelRes.statusCode())
         assertEquals("CANCELLED", objectMapper.readTree(cancelRes.body())["data"]["status"].asString())
+
+        val globalRunsRes = sendGet(URI.create("$baseUri/runs?limit=10"), token)
+        assertEquals(200, globalRunsRes.statusCode())
+        val globalRunsData = objectMapper.readTree(globalRunsRes.body())["data"]
+        assertEquals(true, globalRunsData.size() >= 2)
+        assertEquals(queuedRunId, globalRunsData[0]["runId"].asString())
+        assertEquals("queued-cancel", globalRunsData[0]["pipelineName"].asString())
     }
 
     private fun sendPost(

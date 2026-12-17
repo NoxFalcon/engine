@@ -291,6 +291,20 @@ class PipelineScheduler(
                 .sortedByDescending { sequenceOrder[it.runId] ?: 0L }
 
     /**
+     * 跨流水线按提交顺序倒序查询最近运行快照列表。
+     *
+     * @param limit 最大返回条数（限制在 1 到 100 之间）
+     * @return 最近运行快照列表
+     */
+    fun listRecentRuns(limit: Int = 20): List<PipelineRunSnapshot> {
+        val bounded = limit.coerceIn(1, 100)
+        return pipelineRunMapper?.listRecentRuns(bounded)?.map { it.toSnapshot() }
+            ?: runs.values
+                .sortedByDescending { sequenceOrder[it.runId] ?: 0L }
+                .take(bounded)
+    }
+
+    /**
      * 查询指定运行下的任务步骤执行记录列表（运行中的步骤自动叠加内存实时输出流）。
      *
      * @param runId 运行唯一标识

@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.time.Instant
 import java.util.UUID
@@ -181,6 +182,8 @@ data class PipelineRunResponse(
     val runId: String,
     @field:Schema(description = "所属流水线 ID")
     val pipelineId: String,
+    @field:Schema(description = "所属流水线名称")
+    val pipelineName: String? = null,
     @field:Schema(description = "当前运行状态", example = "QUEUED")
     val status: String,
     @field:Schema(description = "匹配到的目标设备公钥")
@@ -439,6 +442,30 @@ class PipelineController(
     }
 
     /**
+     * 跨流水线按提交时间倒序查询全局最近运行记录列表。
+     *
+     * @param limit 最大返回条数（1-100，默认 20）
+     * @return 全局最近运行记录列表
+     */
+    @Operation(
+        summary = "查询全局最近流水线运行记录",
+        description = "需要管理员 Bearer 令牌鉴权；跨流水线返回最近的运行记录与所属流水线名称。",
+        security = [SecurityRequirement(name = OpenApiConfiguration.BEARER_AUTH_SCHEME)],
+    )
+    @GetMapping("/runs")
+    fun listRecentPipelineRuns(
+        @Parameter(description = "最大返回条数（1-100，默认 20）")
+        @RequestParam(defaultValue = "20") limit: Int,
+    ): ApiResponse<List<PipelineRunResponse>> {
+        val namesById = pipelineMapper.listAll().associate { it.id to it.name }
+        val recent =
+            pipelineScheduler.listRecentRuns(limit).map { snapshot ->
+                snapshot.toResponse(pipelineName = namesById[snapshot.pipelineId])
+            }
+        return responseFactory.ok(recent)
+    }
+
+    /**
      * 按运行 ID 查询单次内存态运行状态。
      *
      * @param runId 运行唯一标识
@@ -539,10 +566,11 @@ class PipelineController(
             is PipelineTrigger.Cron -> "CRON:$expression"
         }
 
-    private fun PipelineRunSnapshot.toResponse(): PipelineRunResponse =
+    private fun PipelineRunSnapshot.toResponse(pipelineName: String? = null): PipelineRunResponse =
         PipelineRunResponse(
             runId = runId,
             pipelineId = pipelineId,
+            pipelineName = pipelineName,
             status = status.name,
             devicePublicKey = devicePublicKey,
             workspacePath = workspacePath,
